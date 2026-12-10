@@ -1,11 +1,10 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point (`agent-wallet-sdk`): the framework-agnostic core, safe
+// in a backend or a browser bundle.
 //
-//   import { GiftCardContract, ProtocolSettings } from "hackathon-alwaystrue-2026-off-chain";
+//   import { AgentWallet, createWallet, evaluatePolicy } from "agent-wallet-sdk";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables, persisting the Settings deployment) live behind the
-// "hackathon-alwaystrue-2026-off-chain/node" subpath so they never reach a browser
-// bundle.
-export * from "./contract.js";
+// Node-only helpers (environment, deployment files, mnemonic wallets) live
+// behind the "agent-wallet-sdk/node" subpath so they never reach a browser.
+export * from "./agent-wallet.js";
+export * from "./blueprint.js";
 export * from "./settings.js";

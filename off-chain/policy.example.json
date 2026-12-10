@@ -1,0 +1,8 @@
+{
+  "whitelist": [],
+  "blacklist": [],
+  "maxPerTx": "10000000",
+  "maxPerWindow": "25000000",
+  "windowLengthMs": 86400000,
+  "paused": false
+}

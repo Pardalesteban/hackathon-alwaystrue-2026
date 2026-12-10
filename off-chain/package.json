@@ -1,7 +1,7 @@
 {
-  "name": "hackathon-alwaystrue-2026-off-chain",
+  "name": "agent-wallet-sdk",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for hackathon-alwaystrue-2026 — importable as a library",
+  "description": "Agent Wallet SDK: off-chain bindings for the agent_wallet validator and the contracts-library Settings kill switch; importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -36,6 +36,7 @@
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
+    "@meshsdk/core-cst": "2.0.1",
     "dotenv": "^16.4.0"
   },
   "devDependencies": {

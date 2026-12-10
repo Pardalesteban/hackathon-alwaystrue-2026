@@ -147,9 +147,9 @@ lack of one) is never read. One loose UTxO per transaction (rule 1).
 
 ### Settings (contracts-library)
 
-Same instance and shape as in [`giftcard.md`](giftcard.md): the
-`settings_typed` validator shipped precompiled in `@contracts-library/meshjs`,
-with `current = ProtocolSettings { pause_protocol: Bool }`. It is read through
+One instance of the `settings_typed` validator shipped precompiled in
+`@contracts-library/meshjs` (launched with `just -f off-chain/Justfile
+settings-init`, changed with `protocol-pause` / `protocol-unpause`), with `current = ProtocolSettings { pause_protocol: Bool }`. It is read through
 `settings/utils.get_settings_datum` (via `protocol_settings.read`) and only in
 `AgentSpend`, so a missing Settings reference input never blocks the owner.
 

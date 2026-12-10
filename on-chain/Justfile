@@ -1,12 +1,13 @@
 # On-chain component (Aiken + contracts-library, beta)
 # Part of hackathon-alwaystrue-2026
 #
-# The Settings validator the gift card reads is not built here: it ships
-# precompiled in @contracts-library/meshjs. Deploy and update it from the
-# off-chain component (from the project root):
+# Produces blueprint/plutus.json with the `agent_wallet` multivalidator
+# (mint + spend). The Settings validator the agent wallet reads is not built
+# here: it ships precompiled in @contracts-library/meshjs. Deploy and update it
+# from the off-chain component (from the project root):
 #   just -f off-chain/Justfile settings-init
-#   just -f off-chain/Justfile pause
-#   just -f off-chain/Justfile unpause
+#   just -f off-chain/Justfile protocol-pause
+#   just -f off-chain/Justfile protocol-unpause
 
 build:
     @aiken build

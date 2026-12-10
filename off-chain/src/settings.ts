@@ -4,6 +4,7 @@ import {
   deserializeAddress,
   deserializeDatum,
   type IFetcher,
+  type ISubmitter,
   mConStr0,
   mConStr1,
   networkConfig,
@@ -26,21 +27,50 @@ import {
   settingsTypedScript,
 } from "@contracts-library/meshjs";
 
-import { findSettingsUtxo, type GiftCardProvider, type SettingsRef } from "./contract.js";
-
 // Version note: @contracts-library/meshjs (package.json) ships the Settings
 // validator that the on-chain code reads through contracts-library-aiken
 // (../on-chain/aiken.toml). Bump the two together.
 //
 // The protocol's Settings instance, driven through @contracts-library/meshjs
-// (beta). It holds one value, `{ pause_protocol: Bool }`, that the gift card's
-// `redeem` validator reads. Changing it takes two transactions: `propose` writes
-// the new value as pending, and `apply` makes it current once `applyDelay` ms
-// have passed since the proposal's validity window closed. The library gives
-// each transaction as Mesh `TxBuilder` parts; this module builds them, the same
-// way ./contract.ts builds the gift-card transactions.
+// (beta). It holds one value, `{ pause_protocol: Bool }`, that the agent
+// wallet's `AgentSpend` reads as a global kill switch for agents. Changing it
+// takes two transactions: `propose` writes the new value as pending, and
+// `apply` makes it current once `applyDelay` ms have passed since the
+// proposal's validity window closed. The library gives each transaction as
+// Mesh `TxBuilder` parts; this module builds them.
 //
-// Like ./contract.ts, this module has no Node-only dependencies.
+// No Node-only dependencies: safe in a browser bundle.
+
+/**
+ * Where the SDK reads the chain and sends transactions. Every Mesh provider
+ * (BlockfrostProvider, YaciProvider, KoiosProvider, ...) is both. Give a
+ * MeshWallet the same provider object: its UTxO reads are cached for 10 s, and
+ * a submit clears that cache.
+ */
+export type ChainProvider = IFetcher & ISubmitter;
+
+/**
+ * The Settings instance a wallet is bound to: the settings NFT (policy id +
+ * hex token name) and the address of the UTxO holding it. See
+ * `settingsRefFor`.
+ */
+export type SettingsRef = {
+  policyId: string;
+  tokenName: string;
+  address: string;
+};
+
+/** The UTxO holding the settings NFT, or undefined if it isn't on chain. */
+export async function findSettingsUtxo(
+  fetcher: IFetcher,
+  settings: SettingsRef,
+): Promise<UTxO | undefined> {
+  const utxos = await fetcher.fetchAddressUTxOs(
+    settings.address,
+    settings.policyId + settings.tokenName,
+  );
+  return utxos.find((u) => u.output.plutusData !== undefined);
+}
 
 /**
  * How long a propose transaction stays valid. It must outlast block production
@@ -51,17 +81,30 @@ export const PROPOSE_TTL_MS = 180_000;
 /**
  * The chain's "now": the latest block's time (POSIX ms). Validity ranges built
  * from it never start ahead of the slot the node checks them against, as the
- * local clock can while the next block is pending.
+ * local clock can while the next block is pending. Reads the
+ * Blockfrost-compatible `blocks/latest` (Blockfrost, Demeter, Yaci) and falls
+ * back to Koios' `tip`.
  */
 export async function chainTime(fetcher: IFetcher): Promise<number> {
-  const block = await fetcher.get("blocks/latest");
-  return Number(block.time) * 1000;
+  try {
+    const block = await fetcher.get("blocks/latest");
+    const time = Number(block?.time);
+    if (Number.isFinite(time) && time > 0) return time * 1000;
+  } catch {
+    // not a Blockfrost-compatible API
+  }
+  const tip = await fetcher.get("tip");
+  const time = Number((Array.isArray(tip) ? tip[0] : tip)?.block_time);
+  if (!Number.isFinite(time) || time <= 0) {
+    throw new Error("The provider returned no latest block time");
+  }
+  return time * 1000;
 }
 
 /**
  * Everything needed to re-derive a Settings instance: its one-shot seed UTxO,
  * the key that may propose and apply changes, and the apply delay. Persist it
- * (see `saveDeployment` in ./node.ts); gift cards are bound to it.
+ * (see `saveDeployment` in ./node.ts); agent wallets are bound to it.
  */
 export type SettingsDeployment = {
   seedUtxo: { txHash: string; outputIndex: number };
@@ -97,7 +140,7 @@ export function settingsScriptFor(deployment: SettingsDeployment) {
   return settingsTypedScript(settingsParams(deployment));
 }
 
-/** The settings NFT and address the gift card's `redeem` validator reads. */
+/** The settings NFT and address the agent wallet's `AgentSpend` reads. */
 export function settingsRefFor(
   deployment: SettingsDeployment,
   networkId: number,
@@ -180,9 +223,9 @@ function paymentKeyHash(address: string): string {
 export type SettingsInput = {
   /**
    * Reads chain state (UTxOs, protocol parameters, cost models) and submits.
-   * Give the wallet the same provider object (see `GiftCardProvider`).
+   * Give the wallet the same provider object (see `ChainProvider`).
    */
-  provider: GiftCardProvider;
+  provider: ChainProvider;
   /** The wallet that pays, signs, and holds the key that may change Settings. */
   wallet: TxWallet;
   /**
@@ -263,19 +306,21 @@ export class ProtocolSettings {
 
   /**
    * Build the transaction that proposes `{ pause_protocol: paused }`, valid
-   * from `now` (default: the chain's). Returns the built, UNSIGNED transaction
-   * and the earliest time (POSIX ms) it can be applied.
+   * from `now` (default: the chain's) for `ttlMs` (default `PROPOSE_TTL_MS`;
+   * a local devnet with fast blocks can use less). Returns the built, UNSIGNED
+   * transaction and the earliest time (POSIX ms) it can be applied.
    */
   async proposePaused(
     paused: boolean,
     now?: number,
+    ttlMs: number = PROPOSE_TTL_MS,
   ): Promise<{ built: BuiltTx; applyAfter: number }> {
     const validFrom = now ?? (await chainTime(this.input.provider));
     const { utxo, datum } = await this.fetch();
     const timing = {
       validFrom,
       applyDelay: this.deployment.applyDelay,
-      ttlMs: PROPOSE_TTL_MS,
+      ttlMs,
     };
     const parts = proposeParts({
       ...timing,

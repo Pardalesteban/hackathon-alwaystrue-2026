@@ -1,10 +1,12 @@
-# Off-chain component (MeshJS + contracts-library, beta) — GiftCard gated by
-# the Settings protocol's pause flag
+# Off-chain component (MeshJS + contracts-library, beta): the Agent Wallet SDK
+# (agent-wallet-sdk) and its CLI. The owner funds an Agent Wallet from their
+# own wallet; the agent spends from it within the owner's policy, and a
+# contracts-library Settings instance is the global kill switch for agents.
 # Part of hackathon-alwaystrue-2026
 #
-# @meshsdk/core is pinned exactly in package.json, within the Mesh 2 peer
-# range of @contracts-library/meshjs, whose Settings parts src/settings.ts
-# builds with a Mesh TxBuilder. Since 1.9.2, MeshWallet caches the wallet's
+# @meshsdk/core and @meshsdk/core-cst are pinned exactly in package.json,
+# within the Mesh 2 peer range of @contracts-library/meshjs, whose Settings
+# parts src/settings.ts builds with a Mesh TxBuilder. Since 1.9.2, MeshWallet caches the wallet's
 # UTxOs for 10 s; a submit clears that cache as long as the wallet and the
 # contracts share one provider object (see src/node.ts). Otherwise a
 # transaction built right after another one spends UTxOs that one already
@@ -26,35 +28,66 @@ build: _install
 test: _install
     @npm run --silent test
 
-# Status: the loaded blueprint, env readiness and the current Settings value.
+# Status: the loaded blueprint, the chain, the keys, Settings and the wallet.
 dev: _install
     npm run start
 
-# Launch the Settings instance (pause_protocol = false), owned by your wallet's
-# key, and save it to settings.json. Gift cards are bound to it. <delay> is the
-# minimum ms between proposing a change and applying it.
+# Where transactions go: INDEXER_URL in ../.env (a local devnet) first, then
+# BLOCKFROST_PROJECT_ID, DEMETER_API_KEY, else Koios. Owner commands sign with
+# OWNER_MNEMONIC, `wallet-pay` with AGENT_MNEMONIC (both in .env.local; see
+# .env.example). Deployments are saved to deployments/<devnet|network>.json.
+
+# Launch the Settings instance (pause_protocol = false), owned by the owner's
+# key: the global kill switch for agents. <delay> is the minimum ms between
+# proposing a change and applying it.
 settings-init delay="0": _install
     npx tsx src/cli.ts settings-init {{delay}}
 
-# Pause the protocol: propose pause_protocol = true, then apply it.
-pause: _install
-    npx tsx src/cli.ts pause
+# Global kill switch on: propose pause_protocol = true, then apply it.
+protocol-pause: _install
+    npx tsx src/cli.ts protocol-pause
 
-# Unpause the protocol: propose pause_protocol = false, then apply it.
-unpause: _install
-    npx tsx src/cli.ts unpause
+# Global kill switch off: propose pause_protocol = false, then apply it.
+protocol-unpause: _install
+    npx tsx src/cli.ts protocol-unpause
 
-# Create a gift card: mint a token and lock <lovelace> at the script address.
-# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
-# .env.example.
-create token lovelace: _install
-    npx tsx src/cli.ts create {{token}} {{lovelace}}
+# Create the Agent Wallet from a policy file (see policy.example.json), funded
+# with <lovelace> from the owner's wallet.
+wallet-create policy="policy.example.json" lovelace="50000000": _install
+    npx tsx src/cli.ts wallet-create {{policy}} {{lovelace}}
 
-# Redeem the gift card produced by the create transaction <txhash>. Fails while
-# the protocol is paused.
-redeem txhash: _install
-    npx tsx src/cli.ts redeem {{txhash}}
+# Show the Agent Wallet: balance, policy and spending window.
+wallet-state: _install
+    npx tsx src/cli.ts wallet-state
+
+# Add <lovelace> to the Agent Wallet from the owner's wallet.
+wallet-deposit lovelace: _install
+    npx tsx src/cli.ts wallet-deposit {{lovelace}}
+
+# As the agent: pay <lovelace> to <to>. Executes within the policy, is
+# rejected for a blacklisted address, else needs the owner's approval.
+wallet-pay to lovelace reason="CLI payment": _install
+    npx tsx src/cli.ts wallet-pay {{to}} {{lovelace}} "{{reason}}"
+
+# As the owner: pay <lovelace> to <to> outside the whitelist and limits.
+wallet-approve to lovelace: _install
+    npx tsx src/cli.ts wallet-approve {{to}} {{lovelace}}
+
+# Replace policy fields with those in a policy file (others are kept).
+wallet-update policy: _install
+    npx tsx src/cli.ts wallet-update {{policy}}
+
+# Pause the agent on this wallet (immediate).
+wallet-pause: _install
+    npx tsx src/cli.ts wallet-pause
+
+# Let the agent spend again.
+wallet-unpause: _install
+    npx tsx src/cli.ts wallet-unpause
+
+# Take <lovelace> back to the owner's wallet; "all" closes the Agent Wallet.
+wallet-withdraw lovelace: _install
+    npx tsx src/cli.ts wallet-withdraw {{lovelace}}
 
 clean:
     @rm -rf node_modules dist

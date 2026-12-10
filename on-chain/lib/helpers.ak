@@ -10,8 +10,6 @@ use contracts_library/dao/utils.{token_name_from_ref}
 use contracts_library/settings/types.{SettingsDatum}
 use protocol_settings.{ProtocolSettings}
 
-pub const test_token_name = "hello world"
-
 pub const test_policy_id =
   #"00000000000000000000000000000000000000000000000000000000"
 
