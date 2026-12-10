@@ -2,9 +2,11 @@
 
 ## Overview
 
-An **owner** locks lovelace in a wallet controlled by a smart contract and
-lets an AI **agent** spend from it with its own key, under a policy the owner
-sets: a whitelist of payees, a blacklist, a per-transaction limit, a
+An agent wallet is a spending account for an AI agent, not a wallet for the
+owner. The **owner** keeps using their own wallet (e.g. Lace, connected over
+CIP-30) and funds the agent wallet from it: lovelace locked at a smart-contract
+address. The AI **agent** spends from it with its own key, under a policy the
+owner sets: a whitelist of payees, a blacklist, a per-transaction limit, a
 per-window limit, an expiry for the agent key, and a pause flag.
 
 - A payment to a whitelisted address within the limits is signed by the agent
