@@ -19,6 +19,12 @@ off-chain/.env
 .vscode/
 *.swp
 *.swo
+.claude
+
+# Devnet runtime output
+logs/
+*yaci-cli.history
+.yaci-devnet.log
 
 # OS
 .DS_Store

@@ -23,3 +23,5 @@ against: if the code and the spec disagree, one of them is wrong.
 
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
   generated project. Replace it with your own protocol's spec.
+- [`agent_wallet.md`](agent_wallet.md): the agent wallet, a smart-contract
+  wallet an AI agent can spend from under a policy set by its owner.
