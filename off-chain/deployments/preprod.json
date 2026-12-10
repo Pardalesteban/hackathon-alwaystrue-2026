@@ -1,0 +1,11 @@
+{
+  "network": "preprod",
+  "settings": {
+    "seedUtxo": {
+      "txHash": "72513ce2a7cc670fb92feeada29d8fe3f0a12b05da1c278477d3a6141876b229",
+      "outputIndex": 1
+    },
+    "authKeyHash": "129e3874fbeb28c691455608f5f5433f217f5e8ed26cb2da20637a06",
+    "applyDelay": 0
+  }
+}

@@ -315,8 +315,9 @@ export function walletDeployment(
   seed: OutRef,
   settings: SettingsRef,
   networkId: number,
+  blueprint?: Blueprint,
 ): AgentWalletDeployment {
-  const { policyId, nftName, address } = deriveWallet(seed, settings, networkId);
+  const { policyId, nftName, address } = deriveWallet(seed, settings, networkId, blueprint);
   return {
     seed: { txHash: seed.txHash, outputIndex: seed.outputIndex },
     settings,
@@ -501,6 +502,11 @@ export type AgentWalletInput = {
   history?: TxHistorySource;
   /** The agent's own address; overrides the deployment's `agentAddress`. */
   agentAddress?: string;
+  /**
+   * The on-chain blueprint to derive the validator from. Default: the one
+   * bundled into this package at build time (`requireBlueprint`).
+   */
+  blueprint?: Blueprint;
 };
 
 /** How far back `listIntents` and `history` read an address's transactions. */
@@ -541,8 +547,13 @@ export async function createWallet(
   validatePolicy(full);
   const networkId = builder.network.networkId;
   const seedRef = { txHash: seed.txHash, outputIndex: seed.outputIndex };
-  const { script } = deriveWallet(seedRef, input.settings, networkId);
-  const deployment: AgentWalletDeployment = walletDeployment(seedRef, input.settings, networkId);
+  const { script } = deriveWallet(seedRef, input.settings, networkId, input.blueprint);
+  const deployment: AgentWalletDeployment = walletDeployment(
+    seedRef,
+    input.settings,
+    networkId,
+    input.blueprint,
+  );
   if (input.agentAddress !== undefined) {
     if (paymentCredential(input.agentAddress) !== full.agent) {
       throw new Error("agentAddress is not an address of the policy's agent key");
@@ -588,7 +599,12 @@ export class AgentWallet {
     this.chainHistory = input.history ?? historyFor(input.provider);
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
     this.networkId = networkConfig(input.network).networkId;
-    const derived = deriveWallet(input.deployment.seed, input.deployment.settings, this.networkId);
+    const derived = deriveWallet(
+      input.deployment.seed,
+      input.deployment.settings,
+      this.networkId,
+      input.blueprint,
+    );
     if (
       derived.policyId !== input.deployment.policyId ||
       derived.address !== input.deployment.address

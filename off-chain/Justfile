@@ -57,6 +57,11 @@ addresses: _install _bundle
 mcp-env: _install _bundle
     @npx tsx src/cli.ts mcp-env
 
+# Print the VITE_ env lines the owner's frontend (../frontend) needs: the
+# network and this deployment's Settings instance.
+frontend-env: _install _bundle
+    @npx tsx src/cli.ts frontend-env
+
 # Launch the Settings instance (pause_protocol = false), owned by the owner's
 # key: the global kill switch for agents. <delay> is the minimum ms between
 # proposing a change and applying it.

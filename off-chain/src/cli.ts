@@ -48,6 +48,7 @@ import { launchSettings, settingsRefFor } from "./settings.js";
 //   npx tsx src/cli.ts keys [preview|preprod|mainnet]   (new mnemonics, printed only)
 //   npx tsx src/cli.ts addresses
 //   npx tsx src/cli.ts mcp-env                          (config lines for ../mcp)
+//   npx tsx src/cli.ts frontend-env                     (config lines for ../frontend)
 //
 // Exit status: 0 when the command did what it says, including a payment that
 // was rejected by the policy or is waiting for the owner; 1 on an error.
@@ -454,6 +455,32 @@ function mcpEnv(): void {
   console.log(`AGENT_WALLET_DEPLOYMENT=${JSON.stringify(deployment.wallet)}`);
 }
 
+/**
+ * The VITE_ lines the owner's frontend (../frontend) needs for this network:
+ * the network and the protocol Settings instance (public chain data only).
+ */
+function frontendEnv(): void {
+  const env = requireEnv();
+  const deployment = loadDeployment(env.deploymentName);
+  if (!deployment.settings) {
+    throw new Error(
+      `No Settings instance in ${deploymentPath(env.deploymentName)}. Launch it first: just settings-init`,
+    );
+  }
+  const { seedUtxo, authKeyHash, applyDelay } = deployment.settings;
+  console.log("# Protocol Settings for the frontend: add these lines to frontend/.env.local");
+  console.log("# (optionally with VITE_BLOCKFROST_PROJECT_ID; see frontend/.env.example).");
+  console.log(`VITE_CARDANO_NETWORK=${env.network}`);
+  if (env.provider.kind === "yaci") console.log(`VITE_INDEXER_URL=${env.provider.url}`);
+  console.log(`VITE_SETTINGS_SEED_UTXO=${seedUtxo.txHash}#${seedUtxo.outputIndex}`);
+  console.log(`VITE_SETTINGS_AUTH_KEY_HASH=${authKeyHash}`);
+  console.log(`VITE_SETTINGS_APPLY_DELAY_MS=${applyDelay}`);
+  if (deployment.wallet) {
+    const { seed } = deployment.wallet;
+    console.log(`# Agent Wallet of this deployment (open it by this id): ${seed.txHash}#${seed.outputIndex}`);
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
@@ -504,6 +531,8 @@ async function main(): Promise<void> {
       return addresses();
     case "mcp-env":
       return mcpEnv();
+    case "frontend-env":
+      return frontendEnv();
     case "wallet-update": {
       if (!args[0]) throw new Error("usage: wallet-update <policy.json>");
       const { agentAddress, ...changes } = parsePolicyFile(args[0]);
@@ -527,7 +556,8 @@ async function main(): Promise<void> {
         `Unknown command "${command}". Use: status | settings-init | protocol-pause | ` +
           "protocol-unpause | wallet-create | wallet-state | wallet-deposit | wallet-pay | " +
           "wallet-pending | wallet-approve | wallet-reject | wallet-history | wallet-update | " +
-          "wallet-pause | wallet-unpause | wallet-withdraw | keys | addresses | mcp-env",
+          "wallet-pause | wallet-unpause | wallet-withdraw | keys | addresses | mcp-env | " +
+          "frontend-env",
       );
   }
 }

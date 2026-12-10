@@ -37,26 +37,44 @@ test-mcp:
     @echo '{{BOLD + CYAN}}▶ mcp · testing · MCP server{{NORMAL}}'
     @just -f mcp/Justfile test
 
+# --- Frontend (Vite + React; uses the off-chain SDK as a package) ---
+build-frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · building · Vite + React{{NORMAL}}'
+    @just -f frontend/Justfile build
+
+test-frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · testing · Vite + React{{NORMAL}}'
+    @just -f frontend/Justfile test
+
+# Long-running, not part of build/test. Builds the blueprint first when it is
+# missing; settings and provider come from frontend/.env.local.
+# Owner web app on http://localhost:5173 against Cardano preprod
+frontend:
+    @if [ ! -f blueprint/plutus.json ]; then just -f on-chain/Justfile build; fi
+    @VITE_CARDANO_NETWORK=preprod just -f frontend/Justfile dev
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-# The MCP server builds after off-chain: it installs the SDK from off-chain/dist.
-build: build-on-chain build-off-chain build-mcp
+# The MCP server and the frontend build after off-chain: they install the SDK
+# from off-chain/dist.
+build: build-on-chain build-off-chain build-mcp build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain build-off-chain test-mcp test-integration
+test: build-on-chain test-on-chain test-off-chain build-off-chain test-mcp test-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
     just -f mcp/Justfile clean
+    just -f frontend/Justfile clean
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

@@ -1,0 +1,38 @@
+# Frontend component: the owner's web app (Vite + React). The owner connects a
+# CIP-30 wallet (Lace first) to create, fund, pause and govern Agent Wallets,
+# and to approve or reject the agent's requests. It uses the off-chain SDK as a
+# package (`agent-wallet-sdk`, file:../off-chain, through its dist exports) and
+# reads the validator blueprint from ../blueprint/plutus.json at build time
+# (when it is missing the app still builds and says so).
+# Configuration: frontend/.env.local (see .env.example; `just -f
+# off-chain/Justfile frontend-env` prints the protocol Settings lines).
+# Part of hackathon-alwaystrue-2026
+
+# Build the SDK package when its dist is missing (a fresh checkout).
+_sdk:
+    @if [ ! -f ../off-chain/dist/index.js ]; then just -f ../off-chain/Justfile build; fi
+
+# Install dependencies only when needed (node_modules missing, or package.json
+# changed since the last install).
+_install: _sdk
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Typecheck and bundle the app into dist/.
+build: _install
+    @npm run --silent build
+
+# Unit tests (formatting, policy form, view models, links, config, i18n).
+test: _install
+    @npm run --silent test
+
+# Development server on http://localhost:5173 (network from VITE_CARDANO_NETWORK,
+# preprod when unset).
+dev: _install
+    npx vite
+
+# Serve the production build from dist/.
+preview: build
+    npx vite preview
+
+clean:
+    @rm -rf node_modules dist

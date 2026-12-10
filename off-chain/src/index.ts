@@ -8,4 +8,5 @@
 export * from "./agent-wallet.js";
 export * from "./blueprint.js";
 export * from "./intents.js";
+export * from "./providers.js";
 export * from "./settings.js";
