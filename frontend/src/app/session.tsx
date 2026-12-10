@@ -216,7 +216,11 @@ export function SessionProvider({
     setConnection(await readConnection(connection.wallet, connection.api));
   }, [connection]);
 
-  // Reconnect the last wallet silently when the extension still allows it.
+  // Reconnect the last connected wallet on load. isEnabled() is not relied on
+  // (extensions differ in what it reports), so enable() is asked directly: it
+  // returns at once while the site's authorization holds and shows the
+  // extension's prompt otherwise. The owner
+  // stops this with "disconnect", which forgets the wallet.
   useEffect(() => {
     if (!wallets || connection || connecting) return;
     let key: string | null = null;
@@ -226,14 +230,8 @@ export function SessionProvider({
       key = null;
     }
     const wallet = wallets.find((w) => w.key === key);
-    const injected = wallet ? walletProvider(wallet.key) : null;
-    if (!wallet || !injected?.isEnabled) return;
-    injected
-      .isEnabled()
-      .then((enabled) => {
-        if (enabled) void connect(wallet);
-      })
-      .catch(() => undefined);
+    if (!wallet || !walletProvider(wallet.key)) return;
+    void connect(wallet);
     // Only on the first wallet scan.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wallets]);
