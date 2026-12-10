@@ -318,7 +318,13 @@ export async function waitUntil(
   const ms = time - Date.now();
   if (ms > 0) await wait(ms);
   const deadline = Date.now() + timeoutMs;
-  while ((await chainTime(provider)) < time) {
+  for (;;) {
+    try {
+      if ((await chainTime(provider)) >= time) return;
+    } catch (error) {
+      // A transient provider failure: retry until the deadline.
+      if (Date.now() > deadline) throw error;
+    }
     if (Date.now() > deadline) throw new Error("the chain did not advance in time");
     await wait(2000);
   }

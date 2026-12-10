@@ -1,0 +1,29 @@
+{
+  "name": "agent-wallet-mcp",
+  "version": "0.0.0",
+  "description": "MCP server (stdio) that lets an AI agent pay from its Agent Wallet, within the owner's on-chain policy",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "agent-wallet-mcp": "./dist/index.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.js",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "agent-wallet-sdk": "file:../off-chain",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^2.0.0"
+  }
+}

@@ -35,6 +35,12 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
 fi
 
 DEVNET_PID=""
+YACI_HOME="$HOME/.yaci-cli"
+# Held while this script runs: devnets use fixed ports, so two at once would
+# kill or confuse each other (a new yaci-cli stops the components of the
+# running one, and a surviving indexer can serve the other chain).
+LOCK="$YACI_HOME/devnet-test.lock"
+LOCKED=""
 
 # Is any of these PIDs (or `-PGID` process groups) still alive?
 any_alive() {
@@ -91,6 +97,46 @@ stop_devnet() {
   fi
 }
 
+# Every process of a Yaci devnet, whoever started it: yaci-cli (its PID file,
+# checked to still be yaci-cli), the npm wrapper, and the components, which
+# all run from ~/.yaci-cli (node, submit-api, ogmios, yaci-store).
+devnet_pids() {
+  {
+    if [ -f "$YACI_PIDFILE" ]; then
+      p="$(cat "$YACI_PIDFILE")"
+      ps -p "$p" -o comm= 2>/dev/null | grep -q yaci-cli && echo "$p"
+    fi
+    pgrep -f "yaci-devkit up" 2>/dev/null
+    pgrep -f "$YACI_HOME/" 2>/dev/null
+  } | sort -u
+}
+
+# Stop whatever devnet_pids finds (TERM, then KILL after 15s), and wait until
+# the devnet's ports are free. Catches what stop_devnet misses: components
+# that left the process tree, or a devnet an earlier run failed to stop.
+sweep_devnet() {
+  # shellcheck disable=SC2046 # one PID per word
+  set -- $(devnet_pids)
+  if [ "$#" -gt 0 ]; then
+    kill -TERM "$@" 2>/dev/null || true
+    waited=0
+    while any_alive "$@" && [ "$waited" -lt 15 ]; do
+      sleep 1
+      waited=$((waited + 1))
+    done
+    kill -KILL "$@" 2>/dev/null || true
+  fi
+  waited=0
+  while [ "$waited" -lt 20 ] && command -v lsof >/dev/null 2>&1 &&
+    lsof -nP -iTCP:8080 -iTCP:10000 -iTCP:1337 -sTCP:LISTEN >/dev/null 2>&1; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ -f "$YACI_PIDFILE" ] && ! kill -0 "$(cat "$YACI_PIDFILE")" 2>/dev/null; then
+    rm -f "$YACI_PIDFILE"
+  fi
+}
+
 # The exit status: the script's own, or the signal's 128+n (a trap's `$?` is
 # the interrupted command's, so Ctrl-C would otherwise exit 0).
 teardown() {
@@ -102,11 +148,36 @@ teardown() {
   fi
   echo "Tearing down the ephemeral devnet ..."
   stop_devnet
+  sweep_devnet
+  [ -z "$LOCKED" ] || rm -rf "$LOCK"
   exit "$status"
 }
+# One devnet test at a time (a lock left by a run that died is taken over).
+mkdir -p "$YACI_HOME"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    echo "✗ Another devnet test (PID $holder) is running; the devnet's ports are taken."
+    echo "  Wait for it to finish, or stop it."
+    exit 1
+  fi
+  rm -rf "$LOCK"
+  mkdir "$LOCK"
+fi
+echo $$ >"$LOCK/pid"
+LOCKED=1
+
 trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
+
+# Start from a clean slate: a devnet still running (a persistent `just dev`,
+# or one an earlier run failed to stop) would be half-replaced by the new one,
+# leaving an indexer that serves the wrong chain.
+if [ -n "$(devnet_pids)" ]; then
+  echo "Stopping a Yaci devnet that is already running ..."
+  sweep_devnet
+fi
 
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet in its own process group (its PGID is its PID), so

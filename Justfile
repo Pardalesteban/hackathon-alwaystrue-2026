@@ -28,24 +28,35 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- MCP server (TypeScript; uses the off-chain SDK as a package) ---
+build-mcp:
+    @echo '{{BOLD + CYAN}}▶ mcp · building · MCP server{{NORMAL}}'
+    @just -f mcp/Justfile build
+
+test-mcp:
+    @echo '{{BOLD + CYAN}}▶ mcp · testing · MCP server{{NORMAL}}'
+    @just -f mcp/Justfile test
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+# The MCP server builds after off-chain: it installs the SDK from off-chain/dist.
+build: build-on-chain build-off-chain build-mcp
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain build-off-chain test-mcp test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
+    just -f mcp/Justfile clean
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

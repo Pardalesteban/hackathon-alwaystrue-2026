@@ -7,4 +7,5 @@
 // behind the "agent-wallet-sdk/node" subpath so they never reach a browser.
 export * from "./agent-wallet.js";
 export * from "./blueprint.js";
+export * from "./intents.js";
 export * from "./settings.js";

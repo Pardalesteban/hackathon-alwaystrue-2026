@@ -1,0 +1,31 @@
+# MCP component: a stdio MCP server that gives an AI agent its Agent Wallet
+# (pay within the owner's policy, ask for approval otherwise, read the policy,
+# balance, requests and history). It uses the off-chain SDK as a package
+# (`agent-wallet-sdk`, file:../off-chain, through its dist exports), so the
+# SDK is built first when its dist is missing.
+# Part of hackathon-alwaystrue-2026
+
+# Build the SDK package when its dist is missing (a fresh checkout).
+_sdk:
+    @if [ ! -f ../off-chain/dist/index.js ] || [ ! -f ../off-chain/dist/node.js ]; then just -f ../off-chain/Justfile build; fi
+
+# Install dependencies only when needed (node_modules missing, or package.json
+# changed since the last install).
+_install: _sdk
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Compile the server into dist/ (entry point: dist/index.js).
+build: _install
+    @npm run --silent build
+
+# Unit tests of the tool handlers and the server (no chain needed).
+test: _install
+    @npm run --silent test
+
+# Run the server on stdio (what an MCP client does). Configure it first: see
+# README.md and .env.example.
+dev: build
+    node dist/index.js
+
+clean:
+    @rm -rf node_modules dist

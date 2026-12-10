@@ -32,61 +32,94 @@ test: _install
 dev: _install
     npm run start
 
+# Re-bundle ../blueprint/plutus.json into the SDK before a CLI command, as
+# build and test do, so the commands always use the current validator.
+_bundle:
+    @npm run --silent bundle-blueprint >/dev/null
+
 # Where transactions go: INDEXER_URL in ../.env (a local devnet) first, then
 # BLOCKFROST_PROJECT_ID, DEMETER_API_KEY, else Koios. Owner commands sign with
 # OWNER_MNEMONIC, `wallet-pay` with AGENT_MNEMONIC (both in .env.local; see
 # .env.example). Deployments are saved to deployments/<devnet|network>.json.
+# A payment that is rejected by the policy or waits for the owner is a normal
+# outcome (exit 0); only errors fail a recipe.
+
+# Generate new owner and agent mnemonics for <network> and print them with
+# their addresses. Printed only: nothing is written to disk.
+keys network="": _install
+    npx tsx src/cli.ts keys {{network}}
+
+# Print the owner, agent and Agent Wallet addresses of the configured env.
+addresses: _install _bundle
+    npx tsx src/cli.ts addresses
+
+# Print the env lines the MCP server (../mcp) needs for this deployment.
+mcp-env: _install _bundle
+    @npx tsx src/cli.ts mcp-env
 
 # Launch the Settings instance (pause_protocol = false), owned by the owner's
 # key: the global kill switch for agents. <delay> is the minimum ms between
 # proposing a change and applying it.
-settings-init delay="0": _install
+settings-init delay="0": _install _bundle
     npx tsx src/cli.ts settings-init {{delay}}
 
 # Global kill switch on: propose pause_protocol = true, then apply it.
-protocol-pause: _install
+protocol-pause: _install _bundle
     npx tsx src/cli.ts protocol-pause
 
 # Global kill switch off: propose pause_protocol = false, then apply it.
-protocol-unpause: _install
+protocol-unpause: _install _bundle
     npx tsx src/cli.ts protocol-unpause
 
 # Create the Agent Wallet from a policy file (see policy.example.json), funded
 # with <lovelace> from the owner's wallet.
-wallet-create policy="policy.example.json" lovelace="50000000": _install
+wallet-create policy="policy.example.json" lovelace="50000000": _install _bundle
     npx tsx src/cli.ts wallet-create {{policy}} {{lovelace}}
 
 # Show the Agent Wallet: balance, policy and spending window.
-wallet-state: _install
+wallet-state: _install _bundle
     npx tsx src/cli.ts wallet-state
 
 # Add <lovelace> to the Agent Wallet from the owner's wallet.
-wallet-deposit lovelace: _install
+wallet-deposit lovelace: _install _bundle
     npx tsx src/cli.ts wallet-deposit {{lovelace}}
 
-# As the agent: pay <lovelace> to <to>. Executes within the policy, is
-# rejected for a blacklisted address, else needs the owner's approval.
-wallet-pay to lovelace reason="CLI payment": _install
-    npx tsx src/cli.ts wallet-pay {{to}} {{lovelace}} "{{reason}}"
+# As the agent: pay <lovelace> to <to> for <reason> (e.g. an invoice number).
+# Executes within the policy, is rejected for a blacklisted address, else
+# publishes an intent on-chain for the owner to approve or reject.
+wallet-pay to lovelace reason: _install _bundle
+    npx tsx src/cli.ts wallet-pay {{to}} {{lovelace}} {{quote(reason)}}
 
-# As the owner: pay <lovelace> to <to> outside the whitelist and limits.
-wallet-approve to lovelace: _install
-    npx tsx src/cli.ts wallet-approve {{to}} {{lovelace}}
+# The agent's payment requests and their status (pending/approved/rejected).
+wallet-pending: _install _bundle
+    npx tsx src/cli.ts wallet-pending
+
+# As the owner: approve a pending intent (pays exactly what it asked for).
+wallet-approve intent: _install _bundle
+    npx tsx src/cli.ts wallet-approve {{intent}}
+
+# As the owner: reject a pending intent (sends 1 ADA to the agent's address).
+wallet-reject intent: _install _bundle
+    npx tsx src/cli.ts wallet-reject {{intent}}
+
+# Recent Agent Wallet transactions, with the reason of each payment.
+wallet-history: _install _bundle
+    npx tsx src/cli.ts wallet-history
 
 # Replace policy fields with those in a policy file (others are kept).
-wallet-update policy: _install
+wallet-update policy: _install _bundle
     npx tsx src/cli.ts wallet-update {{policy}}
 
 # Pause the agent on this wallet (immediate).
-wallet-pause: _install
+wallet-pause: _install _bundle
     npx tsx src/cli.ts wallet-pause
 
 # Let the agent spend again.
-wallet-unpause: _install
+wallet-unpause: _install _bundle
     npx tsx src/cli.ts wallet-unpause
 
 # Take <lovelace> back to the owner's wallet; "all" closes the Agent Wallet.
-wallet-withdraw lovelace: _install
+wallet-withdraw lovelace: _install _bundle
     npx tsx src/cli.ts wallet-withdraw {{lovelace}}
 
 clean:

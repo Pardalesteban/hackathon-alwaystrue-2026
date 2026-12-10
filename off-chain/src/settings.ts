@@ -86,15 +86,24 @@ export const PROPOSE_TTL_MS = 180_000;
  * back to Koios' `tip`.
  */
 export async function chainTime(fetcher: IFetcher): Promise<number> {
+  let blockError: unknown;
   try {
     const block = await fetcher.get("blocks/latest");
     const time = Number(block?.time);
     if (Number.isFinite(time) && time > 0) return time * 1000;
-  } catch {
-    // not a Blockfrost-compatible API
+  } catch (error) {
+    // not a Blockfrost-compatible API, or a transient failure
+    blockError = error;
   }
-  const tip = await fetcher.get("tip");
-  const time = Number((Array.isArray(tip) ? tip[0] : tip)?.block_time);
+  let tip: unknown;
+  try {
+    tip = await fetcher.get("tip");
+  } catch (error) {
+    // Not Koios either: report the Blockfrost-style failure, which is the
+    // meaningful one for Blockfrost, Demeter and Yaci.
+    throw blockError ?? error;
+  }
+  const time = Number((Array.isArray(tip) ? tip[0] : (tip as { block_time?: unknown }))?.block_time);
   if (!Number.isFinite(time) || time <= 0) {
     throw new Error("The provider returned no latest block time");
   }
@@ -273,6 +282,9 @@ export async function launchSettings(
   return { built, deployment };
 }
 
+/** How long propose and apply look for a Settings UTxO that was just replaced. */
+export const SETTINGS_REINDEX_WAIT_MS = 30_000;
+
 /** A launched Settings instance: read it, propose a change, apply it. */
 export class ProtocolSettings {
   readonly ref: SettingsRef;
@@ -287,9 +299,20 @@ export class ProtocolSettings {
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
   }
 
-  /** The Settings UTxO and its decoded datum. */
-  async fetch(): Promise<{ utxo: UTxO; state: SettingsState; datum: SettingsDatum }> {
-    const utxo = await findSettingsUtxo(this.input.provider, this.ref);
+  /**
+   * The Settings UTxO and its decoded datum. With `waitMs`, a missing UTxO is
+   * looked for again until then: right after a propose or apply spends it, an
+   * indexer can list the address before it has indexed the new output.
+   */
+  async fetch(
+    waitMs = 0,
+  ): Promise<{ utxo: UTxO; state: SettingsState; datum: SettingsDatum }> {
+    const deadline = Date.now() + waitMs;
+    let utxo = await findSettingsUtxo(this.input.provider, this.ref);
+    while (utxo === undefined && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2000));
+      utxo = await findSettingsUtxo(this.input.provider, this.ref);
+    }
     if (utxo === undefined) {
       throw new Error(
         `Settings UTxO not found at ${this.ref.address}. ` +
@@ -316,7 +339,7 @@ export class ProtocolSettings {
     ttlMs: number = PROPOSE_TTL_MS,
   ): Promise<{ built: BuiltTx; applyAfter: number }> {
     const validFrom = now ?? (await chainTime(this.input.provider));
-    const { utxo, datum } = await this.fetch();
+    const { utxo, datum } = await this.fetch(SETTINGS_REINDEX_WAIT_MS);
     const timing = {
       validFrom,
       applyDelay: this.deployment.applyDelay,
@@ -341,7 +364,7 @@ export class ProtocolSettings {
    */
   async apply(now?: number): Promise<BuiltTx> {
     const validFrom = now ?? (await chainTime(this.input.provider));
-    const { utxo, datum } = await this.fetch();
+    const { utxo, datum } = await this.fetch(SETTINGS_REINDEX_WAIT_MS);
     const parts = applyParts({
       script: settingsScriptFor(this.deployment),
       settingsUtxo: utxo,

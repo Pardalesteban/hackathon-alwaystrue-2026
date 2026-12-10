@@ -11,6 +11,8 @@ import {
   mConStr1,
   mConStr2,
   mConStr3,
+  message,
+  metadata,
   mint,
   networkConfig,
   type NetworkInput,
@@ -30,7 +32,35 @@ import {
 } from "@meshsdk/core";
 import { addressToData, nftNameFromRef, slotStart } from "@contracts-library/meshjs";
 
+const cip20 = (text: string[]) => message({ text, label: "message" });
+
+/** Lovelace as a decimal ADA string ("1.5"). */
+export function lovelaceToAda(lovelace: bigint): string {
+  const sign = lovelace < 0n ? "-" : "";
+  const abs = lovelace < 0n ? -lovelace : lovelace;
+  const frac = (abs % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return `${sign}${abs / 1_000_000n}${frac ? `.${frac}` : ""}`;
+}
+
 import { findValidator, LANGUAGE_VERSION, requireBlueprint, type Blueprint } from "./blueprint.js";
+import {
+  AGENT_WALLET_METADATA_LABEL,
+  checkReason,
+  classifyHistory,
+  classifyIntents,
+  encodeMessage,
+  type AgentWalletMessage,
+  type ChainTx,
+  type ChainTxRef,
+  type HistoryEntry,
+  historyFor,
+  type IntentContext,
+  type IntentRecord,
+  isAuthenticIntent,
+  REJECT_TOPUP_LOVELACE,
+  type TxHistorySource,
+  walletMessage,
+} from "./intents.js";
 import {
   chainTime,
   type ChainProvider,
@@ -115,10 +145,16 @@ export type AgentWalletDeployment = {
   nftName: string;
   /** Bech32 address of the wallet. */
   address: string;
+  /**
+   * Bech32 address of the agent's own wallet (whose payment key is the
+   * datum's `agent`): where its intents are read and rejects are sent.
+   */
+  agentAddress?: string;
 };
 
 /** A payment the agent asked for that needs the owner's signature. */
 export type PaymentIntent = {
+  /** The hash of the intent transaction (see ./intents.ts). */
   id: string;
   to: string;
   amount: bigint;
@@ -441,12 +477,6 @@ export function validatePolicy(policy: WalletPolicy): void {
   for (const address of [...policy.whitelist, ...policy.blacklist]) addressToData(address);
 }
 
-function newIntentId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (c?.randomUUID) return c.randomUUID();
-  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
-}
-
 // ---------------------------------------------------------------------------
 // Transactions
 // ---------------------------------------------------------------------------
@@ -464,6 +494,21 @@ export type AgentWalletInput = {
   network: NetworkInput;
   /** The wallet that pays the fee, gets the change and signs (owner or agent). */
   wallet: TxWallet;
+  /**
+   * Reads address histories and transactions for intents and history.
+   * Default: `historyFor(provider)` (Koios or a Blockfrost-compatible API).
+   */
+  history?: TxHistorySource;
+  /** The agent's own address; overrides the deployment's `agentAddress`. */
+  agentAddress?: string;
+};
+
+/** How far back `listIntents` and `history` read an address's transactions. */
+export type HistoryOptions = {
+  /** Pages of the newest transactions per address (default 3). */
+  pages?: number;
+  /** Transactions per page (default 50). */
+  pageSize?: number;
 };
 
 const stateValue = (deployment: AgentWalletDeployment, lovelace: bigint) => ({
@@ -479,7 +524,11 @@ const stateValue = (deployment: AgentWalletDeployment, lovelace: bigint) => ({
  * transaction and the deployment to persist once it is submitted.
  */
 export async function createWallet(
-  input: AgentWalletInput & { settings: SettingsRef },
+  input: AgentWalletInput & {
+    settings: SettingsRef;
+    /** The agent's own address, recorded in the deployment (see `agentAddress`). */
+    agentAddress?: string;
+  },
   policy: Omit<WalletPolicy, "owner"> & { owner?: string },
   initialLovelace: bigint,
 ): Promise<{ built: BuiltTx; deployment: AgentWalletDeployment }> {
@@ -493,7 +542,13 @@ export async function createWallet(
   const networkId = builder.network.networkId;
   const seedRef = { txHash: seed.txHash, outputIndex: seed.outputIndex };
   const { script } = deriveWallet(seedRef, input.settings, networkId);
-  const deployment = walletDeployment(seedRef, input.settings, networkId);
+  const deployment: AgentWalletDeployment = walletDeployment(seedRef, input.settings, networkId);
+  if (input.agentAddress !== undefined) {
+    if (paymentCredential(input.agentAddress) !== full.agent) {
+      throw new Error("agentAddress is not an address of the policy's agent key");
+    }
+    deployment.agentAddress = input.agentAddress;
+  }
 
   const built = await builder.build(
     [
@@ -525,10 +580,12 @@ export class AgentWallet {
   private readonly input: AgentWalletInput;
   private readonly script: PlutusScript;
   private readonly networkId: number;
+  private readonly chainHistory: TxHistorySource;
 
   constructor(input: AgentWalletInput & { deployment: AgentWalletDeployment }) {
     this.input = input;
     this.deployment = input.deployment;
+    this.chainHistory = input.history ?? historyFor(input.provider);
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
     this.networkId = networkConfig(input.network).networkId;
     const derived = deriveWallet(input.deployment.seed, input.deployment.settings, this.networkId);
@@ -633,9 +690,9 @@ export class AgentWallet {
    * checking the policy off-chain: the validator alone decides. The validity
    * range starts at `now` (default: the chain's, slot-aligned) and lasts
    * `AGENT_TX_VALIDITY_MS`, capped at `agent_valid_until` (or ends at
-   * `until`). The continuation
-   * carries the window `nextWindow` computes (or `window`, when given).
-   * UNSIGNED. Prefer `agentPay`.
+   * `until`). The continuation carries the window `nextWindow` computes (or
+   * `window`, when given). With `reason`, the tx carries the `agent_pay`
+   * metadata and a CIP-20 message. UNSIGNED. Prefer `agentPay`.
    */
   async buildAgentSpend(
     to: string,
@@ -647,6 +704,7 @@ export class AgentWallet {
       until?: number;
       window?: { windowStart: number; spentInWindow: bigint };
       state?: WalletState;
+      reason?: string;
     } = {},
   ): Promise<BuiltTx> {
     const state = options.state ?? (await this.getState());
@@ -665,6 +723,7 @@ export class AgentWallet {
     if (settingsUtxo === undefined) {
       throw new Error(`Settings UTxO not found at ${this.deployment.settings.address}`);
     }
+    const reason = options.reason === undefined ? undefined : checkReason(options.reason);
     return this.build([
       this.spendState(state, SpendAction.agentSpend(to, amount)),
       output({ address: to, value: { lovelace: amount }, label: "payment" }),
@@ -672,17 +731,50 @@ export class AgentWallet {
       referenceInput({ utxo: settingsUtxo, label: "settings" }),
       validity({ from: lower, until: upper }),
       guard.pubKey({ keyHash: state.agent }),
+      ...(reason === undefined
+        ? []
+        : this.messageParts(
+            { type: "agent_pay", wallet: this.deployment.policyId, reason },
+            `Agent Wallet payment: ${reason}`,
+          )),
     ]);
   }
 
+  /** The label-16727 metadata of `message` and a CIP-20 message. */
+  private messageParts(message: AgentWalletMessage, text: string | string[]): TxPart[] {
+    return [
+      metadata({
+        metadataLabel: AGENT_WALLET_METADATA_LABEL,
+        value: encodeMessage(message),
+        label: "intent-protocol",
+      }),
+      Array.isArray(text) ? cip20(text) : cip20([text]),
+    ];
+  }
+
   /**
-   * The agent asks to pay `amount` lovelace to `to`. Checks the policy first
-   * (`evaluatePolicy`): within it, builds, signs (with this instance's wallet,
-   * which must be the agent's) and submits an `AgentSpend`; blacklisted or
-   * invalid, rejects; anything else returns an intent for the owner to
-   * approve (`ownerApprove`). Intents are not stored here.
+   * The agent asks to pay `amount` lovelace to `to`, for `reason` (e.g. an
+   * invoice number; required). Checks the policy first (`evaluatePolicy`):
+   * - within it: builds, signs (with this instance's wallet, which must be the
+   *   agent's) and submits an `AgentSpend` carrying the reason → `executed`;
+   * - blacklisted or invalid → `rejected`, nothing is submitted;
+   * - anything else → `pending_approval`: publishes an intent on-chain
+   *   (`requestApproval`; skipped with `requestApproval: false`, then the
+   *   intent id is empty) for the owner to approve or reject.
+   * Returns once submitted; it does not wait for the block.
    */
-  async agentPay(to: string, amount: bigint, reason: string): Promise<AgentPayResult> {
+  async agentPay(
+    to: string,
+    amount: bigint,
+    reason: string,
+    options: { requestApproval?: boolean } = {},
+  ): Promise<AgentPayResult> {
+    let checked: string;
+    try {
+      checked = checkReason(reason);
+    } catch (error) {
+      return { status: "rejected", reason: (error as Error).message };
+    }
     const [state, now, protocolPaused] = await Promise.all([
       this.getState(),
       this.now(),
@@ -691,19 +783,21 @@ export class AgentWallet {
     const decision = evaluatePolicy(state, to, amount, now, protocolPaused !== false);
     if (decision.decision === "reject") return { status: "rejected", reason: decision.reason };
     if (decision.decision === "approve") {
-      return {
-        status: "pending_approval",
-        reason:
-          protocolPaused === null && decision.reason === PROTOCOL_PAUSED
-            ? "The Settings UTxO was not found, so the agent cannot spend."
-            : decision.reason,
-        intent: { id: newIntentId(), to, amount, reason, createdAt: Date.now() },
-      };
+      const why =
+        protocolPaused === null && decision.reason === PROTOCOL_PAUSED
+          ? "The Settings UTxO was not found, so the agent cannot spend."
+          : decision.reason;
+      const intent =
+        options.requestApproval === false
+          ? { id: "", to, amount, reason: checked, createdAt: Date.now() }
+          : await this.requestApproval(to, amount, checked, state);
+      return { status: "pending_approval", reason: why, intent };
     }
     const built = await this.buildAgentSpend(to, amount, {
       now,
       state,
       window: { windowStart: decision.windowStart, spentInWindow: decision.spentInWindow },
+      reason: checked,
     });
     await built.sign();
     await built.submit();
@@ -711,25 +805,266 @@ export class AgentWallet {
   }
 
   /**
-   * The owner approves a payment (an intent from `agentPay`, or any
-   * `{ to, amount }`): an `ApprovedSpend`, outside the whitelist and limits
-   * but never to a blacklisted address. The window counter is not touched.
-   * UNSIGNED; signed by the owner.
+   * Build the agent's intent transaction: no output but the agent's change,
+   * the agent key as required signer, the `intent` metadata and a CIP-20
+   * message. Paid from this instance's wallet, which must be the agent's.
+   * UNSIGNED.
    */
-  async ownerApprove(intent: Pick<PaymentIntent, "to" | "amount">): Promise<BuiltTx> {
+  async buildIntent(
+    to: string,
+    amount: bigint,
+    reason: string,
+    state?: WalletState,
+  ): Promise<{ built: BuiltTx; intent: Omit<PaymentIntent, "id"> }> {
+    const current = state ?? (await this.getState());
+    const checked = checkReason(reason);
+    if (amount <= 0n) throw new Error("The amount must be positive");
+    paymentCredential(to); // a valid address
+    const { changeAddress } = await this.builder.readPayer(this.input.wallet);
+    if (paymentKeyHash(changeAddress) !== current.agent) {
+      throw new Error("Only the wallet's agent can request an approval");
+    }
+    const intent = { to, amount, reason: checked, createdAt: Date.now() };
+    const built = await this.build([
+      guard.pubKey({ keyHash: current.agent }),
+      ...this.messageParts(
+        { type: "intent", wallet: this.deployment.policyId, ...intent },
+        [`Agent Wallet: approval requested for ${lovelaceToAda(amount)} ADA`, `Reason: ${checked}`],
+      ),
+    ]);
+    return { built, intent };
+  }
+
+  /**
+   * The agent publishes an intent (see `buildIntent`), signed and submitted
+   * with this instance's wallet. The intent id is the tx hash.
+   */
+  async requestApproval(
+    to: string,
+    amount: bigint,
+    reason: string,
+    state?: WalletState,
+  ): Promise<PaymentIntent> {
+    const { built, intent } = await this.buildIntent(to, amount, reason, state);
+    await built.sign();
+    await built.submit();
+    return { id: built.txHash, ...intent };
+  }
+
+  // -------------------------------------------------------------------------
+  // Owner: approve / reject
+
+  /**
+   * The owner approves a payment with an `ApprovedSpend`, outside the
+   * whitelist and limits but never to a blacklisted address; the window
+   * counter is not touched. Signed by the owner. UNSIGNED.
+   *
+   * - `intentId`: the agent's intent, looked up on-chain (it must be
+   *   authentic and still pending); pays exactly its `to` and `amount`, and
+   *   the tx carries the `approve` metadata naming it.
+   * - `{ to, amount }`: a payment of the owner's own, with no intent.
+   */
+  async ownerApprove(
+    intent: string | Pick<PaymentIntent, "to" | "amount">,
+    options: HistoryOptions = {},
+  ): Promise<BuiltTx> {
     const state = await this.getState();
-    const { to, amount } = intent;
+    let to: string;
+    let amount: bigint;
+    let extra: TxPart[] = [];
+    if (typeof intent === "string") {
+      const found = await this.pendingIntent(intent, options);
+      to = found.to;
+      amount = found.amount;
+      extra = this.messageParts(
+        { type: "approve", wallet: this.deployment.policyId, intent: found.id },
+        ["Agent Wallet: request approved by the owner", found.id],
+      );
+    } else {
+      ({ to, amount } = intent);
+    }
     if (amount <= 0n) throw new Error("The amount must be positive");
     if (isBlacklisted(to, state.blacklist)) throw new Error("The destination is blacklisted");
     if (paymentCredential(to) === state.policyId) {
       throw new Error("The destination is the Agent Wallet itself");
+    }
+    if (amount >= state.lovelace) {
+      throw new Error(`The Agent Wallet holds ${state.lovelace} lovelace, not enough to pay ${amount}`);
     }
     return this.build([
       this.spendState(state, SpendAction.approvedSpend(to, amount)),
       output({ address: to, value: { lovelace: amount }, label: "payment" }),
       this.continuation(state.lovelace - amount, state.utxo.output.plutusData!),
       guard.pubKey({ keyHash: state.owner }),
+      ...extra,
     ]);
+  }
+
+  /**
+   * The owner rejects a pending intent: a tx from the owner's wallet that
+   * sends `REJECT_TOPUP_LOVELACE` (1 ADA) to the agent's address (it tops up
+   * the agent's fee balance) with the `reject` metadata naming the intent.
+   * UNSIGNED.
+   */
+  async ownerReject(intentId: string, options: HistoryOptions = {}): Promise<BuiltTx> {
+    const state = await this.getState();
+    const found = await this.pendingIntent(intentId, options);
+    const agentAddress = await this.agentAddress(state);
+    return this.build([
+      output({ address: agentAddress, value: { lovelace: REJECT_TOPUP_LOVELACE }, label: "agent" }),
+      guard.pubKey({ keyHash: state.owner }),
+      ...this.messageParts(
+        { type: "reject", wallet: this.deployment.policyId, intent: found.id },
+        ["Agent Wallet: request rejected by the owner", found.id],
+      ),
+    ]);
+  }
+
+  // -------------------------------------------------------------------------
+  // Reading intents and history
+
+  /**
+   * The agent's address: the one given to this instance or recorded in the
+   * deployment, else this instance's own wallet when it is the agent's. Its
+   * payment key must be the datum's `agent`.
+   */
+  async agentAddress(state?: WalletState): Promise<string> {
+    const current = state ?? (await this.getState());
+    const given = this.input.agentAddress ?? this.deployment.agentAddress;
+    if (given !== undefined) {
+      if (paymentCredential(given) !== current.agent) {
+        throw new Error(
+          `The agent address ${given} is not the wallet's agent key (${current.agent}); ` +
+            "the policy's agent changed: record the new agent's address in the deployment.",
+        );
+      }
+      return given;
+    }
+    const { changeAddress } = await this.builder.readPayer(this.input.wallet);
+    if (paymentKeyHash(changeAddress) === current.agent) return changeAddress;
+    throw new Error("The agent's address is unknown: record it in the deployment (agentAddress).");
+  }
+
+  private context(state: WalletState): IntentContext {
+    return {
+      policyId: this.deployment.policyId,
+      nftUnit: this.deployment.policyId + this.deployment.nftName,
+      agent: state.agent,
+      owner: state.owner,
+    };
+  }
+
+  private async readTxs(refs: ChainTxRef[], withMetadataOnly: boolean): Promise<ChainTx[]> {
+    const out: ChainTx[] = [];
+    // A few at a time: public providers rate-limit.
+    for (let i = 0; i < refs.length; i += 5) {
+      const batch = refs.slice(i, i + 5);
+      const txs = await Promise.all(
+        batch.map(async (ref) => {
+          if (withMetadataOnly) {
+            const meta = await this.chainHistory.txMetadata(ref.txHash);
+            if (walletMessage(meta, this.deployment.policyId) === null) return null;
+          }
+          const tx = await this.chainHistory.tx(ref.txHash);
+          return { ...tx, blockTime: tx.blockTime || ref.blockTime };
+        }),
+      );
+      for (const tx of txs) if (tx !== null) out.push(tx);
+    }
+    return out;
+  }
+
+  private async addressTxs(address: string, options: HistoryOptions): Promise<ChainTxRef[]> {
+    const refs = await this.chainHistory.addressTxs(address, {
+      pages: options.pages ?? 3,
+      pageSize: options.pageSize ?? 50,
+    });
+    const seen = new Set<string>();
+    return refs.filter((r) => !seen.has(r.txHash) && seen.add(r.txHash));
+  }
+
+  /**
+   * The agent's intents with their status (pending / approved / rejected),
+   * read from the chain: the newest transactions of the agent's address and
+   * of the wallet's address. Only authentic records count (./intents.ts).
+   * Newest first.
+   */
+  async listIntents(options: HistoryOptions = {}): Promise<IntentRecord[]> {
+    const state = await this.getState();
+    const agentAddress = await this.agentAddress(state);
+    const [agentRefs, walletRefs] = await Promise.all([
+      this.addressTxs(agentAddress, options),
+      this.addressTxs(this.deployment.address, options),
+    ]);
+    const [agentTxs, walletTxs] = await Promise.all([
+      this.readTxs(agentRefs, true),
+      this.readTxs(walletRefs, true),
+    ]);
+    return classifyIntents(this.context(state), agentTxs, walletTxs);
+  }
+
+  /**
+   * One intent by id, from the recent history (`listIntents`) or, beyond it,
+   * read directly (then its status is unknown and reported as pending).
+   * Null when it is not an authentic intent of this wallet's agent.
+   */
+  async findIntent(id: string, options: HistoryOptions = {}): Promise<IntentRecord | null> {
+    const intentId = id.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(intentId)) throw new Error("An intent id is a 64-hex tx hash");
+    const listed = (await this.listIntents(options)).find((i) => i.id === intentId);
+    if (listed !== undefined) return listed;
+    const state = await this.getState();
+    let tx: ChainTx;
+    try {
+      tx = await this.chainHistory.tx(intentId);
+    } catch {
+      return null;
+    }
+    const message = walletMessage(tx.metadata, this.deployment.policyId);
+    if (message?.type !== "intent" || !isAuthenticIntent(tx, this.context(state))) return null;
+    return {
+      id: intentId,
+      to: message.to,
+      amount: message.amount,
+      reason: message.reason,
+      createdAt: message.createdAt,
+      blockTime: tx.blockTime,
+      status: "pending",
+    };
+  }
+
+  private async pendingIntent(id: string, options: HistoryOptions): Promise<IntentRecord> {
+    const found = await this.findIntent(id, options);
+    if (found === null) {
+      throw new Error(`No intent ${id} from this wallet's agent was found on-chain`);
+    }
+    if (found.status !== "pending") {
+      throw new Error(`Intent ${id} is already ${found.status} (tx ${found.resolvedBy})`);
+    }
+    return found;
+  }
+
+  /**
+   * The wallet's recent history, read from the chain: agent payments with
+   * their reason, approved payments with their intent's reason, deposits and
+   * withdrawals, each with its tx hash. Newest first.
+   */
+  async history(options: HistoryOptions & { limit?: number } = {}): Promise<HistoryEntry[]> {
+    const state = await this.getState();
+    const walletRefs = (await this.addressTxs(this.deployment.address, options)).slice(
+      0,
+      options.limit ?? 20,
+    );
+    const walletTxs = await this.readTxs(walletRefs, false);
+    let intents: IntentRecord[] = [];
+    if (walletTxs.some((tx) => walletMessage(tx.metadata, state.policyId)?.type === "approve")) {
+      try {
+        intents = await this.listIntents(options);
+      } catch {
+        // The agent's address is unknown: approved payments show no reason.
+      }
+    }
+    return classifyHistory(this.context(state), walletTxs, intents);
   }
 
   /**

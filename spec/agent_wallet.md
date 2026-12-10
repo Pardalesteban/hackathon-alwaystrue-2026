@@ -26,8 +26,8 @@ never blocked by it.
 
 | Actor     | Role                                                                                   |
 |-----------|----------------------------------------------------------------------------------------|
-| Owner     | Creates the wallet, sets and updates the policy, approves out-of-policy payments, withdraws, sweeps loose UTxOs. |
-| Agent     | Holds its own key and pays whitelisted addresses within the limits.                    |
+| Owner     | Creates the wallet, sets and updates the policy, approves or rejects the agent's payment requests (intents), withdraws, sweeps loose UTxOs. |
+| Agent     | Holds its own key, pays whitelisted addresses within the limits, and publishes a payment request (intent) for anything else. |
 | Depositor | Anyone: adds lovelace to the wallet.                                                   |
 | Admin     | Owns the Settings instance: proposes/applies `pause_protocol`.                         |
 
@@ -214,6 +214,109 @@ settings-init`, changed with `protocol-pause` / `protocol-unpause`), with `curre
 | Signers | Owner (as recorded in the state datum). |
 | Outputs | Free, except blacklisted addresses. |
 
+## Off-chain intent protocol
+
+Payments the agent may not make alone are not lost or kept in a server: the
+agent publishes them on-chain as **intents**, and the owner settles them from
+their own wallet, whenever they choose, even while the agent is offline. No new
+validator is involved: the protocol is transaction metadata plus rules for
+reading it. Implementation: `off-chain/src/intents.ts` and the `AgentWallet`
+methods `requestApproval`, `ownerApprove`, `ownerReject`, `listIntents`,
+`history`.
+
+### Metadata
+
+Every protocol transaction carries one entry under metadata label
+**`16727`** (`0x4157`, "AW"; not in the
+[CIP-10 registry](https://github.com/cardano-foundation/CIPs/blob/master/CIP-0010/registry.json)),
+plus a human-readable [CIP-20](https://cips.cardano.org/cip/CIP-0020) message
+under label `674` (`{ msg: [...] }`) for wallets and explorers.
+
+Strings longer than 64 bytes (the metadata limit) are written as a list of
+strings of at most 64 UTF-8 bytes each, cut at character boundaries, and read
+back by joining them. `wallet` is the wallet's policy id (hex, 28 bytes).
+
+| `type` | Payload under label 16727 | Sent by | Transaction |
+|--------|---------------------------|---------|-------------|
+| `intent` | `{ v: 1, type, wallet, to, amount, reason, created_at }`: `to` the payee's bech32 address (chunked), `amount` in lovelace, `reason` (chunked, 1 to 512 bytes), `created_at` POSIX ms | Agent | Inputs only from the agent's address, the agent key as required signer, no output but the agent's change. The **intent id is this transaction's hash**. |
+| `approve` | `{ v: 1, type, wallet, intent }`: `intent` the intent id | Owner | The `ApprovedSpend` that pays the intent's `to` exactly its `amount` (one transaction, one owner signature). |
+| `reject` | `{ v: 1, type, wallet, intent }` | Owner | Pays `1 ADA` from the owner's wallet to the agent's address (it tops up the agent's fee balance). |
+| `agent_pay` | `{ v: 1, type, wallet, reason }` | Agent | An executed `AgentSpend`: the accounting trail of the agent's payments. |
+
+Intents and rejects therefore show up in the agent's address history, and
+approves and agent payments in the wallet's address history. A reader never
+needs the owner's personal wallet history.
+
+### Flows
+
+1. The agent asks to pay (`agentPay(to, amount, reason)`); the SDK evaluates
+   the policy off-chain. Within it, the agent pays (`AgentSpend` with
+   `agent_pay`). Blacklisted or invalid (including an empty reason), it is
+   refused and nothing is published. Anything else (not whitelisted, over a
+   limit, paused, expired): the agent publishes an intent and gets
+   `pending_approval` with the intent id.
+2. The owner lists intents (`listIntents`) and either approves one by id
+   (`ownerApprove(intentId)`: the SDK reads the intent on-chain, checks it is
+   authentic and still pending, and builds the `ApprovedSpend` with exactly its
+   `to` and `amount`) or rejects it (`ownerReject(intentId)`).
+3. Either side reads the outcome from the chain: `pending`, `approved` or
+   `rejected`.
+
+### Reading and authentication
+
+Anyone can send a transaction with any metadata to any address, so a message
+counts only when the transaction proves who signed it. Spending an input
+locked by a key requires that key's signature, so inputs are the proof. With
+`agent` and `owner` taken from the **current** wallet datum:
+
+- **Intent**: read from the agent's address history; it has at least one input
+  and **every** spent input's payment credential is `agent`.
+- **Reject**: read from the agent's address history; some spent input's payment
+  credential is `owner`.
+- **Approve**: read from the wallet's address history; it spends the wallet's
+  state UTxO (the input holding the wallet NFT), some spent input's payment
+  credential is `owner`, its scripts did not fail, and it pays the intent's
+  `to` at least the intent's `amount`. (The validator only releases the state
+  UTxO through `ApprovedSpend` signed by the owner or `AgentSpend` signed by
+  the agent; the owner input rules out the agent.)
+- **Agent payment reason**: shown only for a transaction that spends the state
+  UTxO with an input of `agent`.
+- Messages for another wallet (`wallet` differs), of another version, or
+  malformed are ignored. An intent's first authentic resolution wins; the SDK
+  refuses to approve or reject an intent that is not pending.
+
+Reading uses each provider's address transaction list (newest first, a bounded
+number of pages: 3 pages of 50 by default) and, for the transactions there,
+their metadata, inputs and outputs:
+
+| Provider | Address history | Metadata | Inputs / outputs | Script validity |
+|----------|-----------------|----------|------------------|-----------------|
+| Yaci Store (local devnet) | `GET addresses/{a}/transactions` | `GET txs/{h}/metadata` | `GET txs/{h}/utxos` | `invalid` in `GET txs/{h}` |
+| Blockfrost, Demeter | same | same | same (`collateral` / `reference` inputs dropped) | `valid_contract` in `GET txs/{h}` |
+| Koios | `POST address_txs` | `POST tx_metadata` | `POST tx_info` (`_inputs`, `_assets`) | `plutus_contracts[].valid_contract` |
+
+### Limits of the intent protocol
+
+- **Public.** Metadata is public and permanent: every reason, payee and amount
+  can be read by anyone. Reasons must not contain secrets or personal data.
+- **Costs.** An intent costs the agent one transaction fee (about 0.17 ADA); a
+  reject costs the owner a fee and sends 1 ADA to the agent; approve and agent
+  payments carry a few hundred bytes more of metadata (a slightly higher fee).
+- **Bounded history.** Only the newest transactions of each address are read.
+  An intent older than that window is not listed; approving it by id still
+  works (it is read directly), but its status cannot be checked then.
+- **Current keys.** Authentication uses the agent and owner keys of the current
+  datum. After the owner changes the agent (`UpdatePolicy`), the old agent's
+  intents no longer count, and the agent's address must be updated where it is
+  recorded (`agentAddress` in the deployment).
+- **Agent address.** The agent's bech32 address (payment and stake part) is
+  needed to read its history: the datum only holds its key hash. The SDK takes
+  it from the deployment (`agentAddress`) or, for the agent, from its own
+  wallet.
+- **Not enforced on-chain.** The validator does not read metadata. An approve
+  is an ordinary `ApprovedSpend`; the link to the intent is the SDK's check
+  before building it and the readers' check afterwards.
+
 ## Invariants
 
 1. **Uniqueness.** At most one NFT ever exists per wallet: minting requires
@@ -270,3 +373,5 @@ settings-init`, changed with `protocol-pause` / `protocol-unpause`), with `curre
   `on-chain/lib/agent_wallet/checks.ak`.
 - Compiled validators: `blueprint/plutus.json` (`agent_wallet.agent_wallet.mint`
   / `.spend`).
+- Off-chain intent protocol: `off-chain/src/intents.ts`; SDK in
+  `off-chain/src/agent-wallet.ts`; the agent's MCP server in `mcp/`.

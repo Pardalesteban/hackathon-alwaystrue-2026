@@ -5,6 +5,7 @@ import {
   type BuiltTx,
   guard,
   MeshWallet,
+  metadata,
   output,
   referenceInput,
   spend,
@@ -24,6 +25,7 @@ import {
   walletDatumToData,
 } from "./agent-wallet.js";
 import { hasBundledBlueprint } from "./blueprint.js";
+import { AGENT_WALLET_METADATA_LABEL, encodeMessage } from "./intents.js";
 import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
 import { chainTime, findSettingsUtxo, launchSettings, ProtocolSettings } from "./settings.js";
 
@@ -161,9 +163,10 @@ async function payee(provider: YaciProvider): Promise<string> {
     const setProtocolPaused = async (paused: boolean) => {
       // A short proposal window: devnet blocks are fast.
       const proposal = await settings.proposePaused(paused, undefined, 20_000);
-      await sign(proposal.built);
+      // Wait until the address lists the new Settings UTxO, not just the tx.
+      await sign(proposal.built, settings.ref.address);
       await waitUntil(provider, proposal.applyAfter);
-      await sign(await settings.apply());
+      await sign(await settings.apply(), settings.ref.address);
       expect((await settings.read()).paused).toBe(paused);
     };
     log("settings launched");
@@ -171,7 +174,7 @@ async function payee(provider: YaciProvider): Promise<string> {
     // --- Create -----------------------------------------------------------
     const now = await chainTime(provider);
     const created = await createWallet(
-      { provider, network, wallet: owner, settings: settings.ref },
+      { provider, network, wallet: owner, settings: settings.ref, agentAddress },
       {
         agent: paymentKeyHash(agentAddress),
         agentValidUntil: now + 24 * 3_600_000,
@@ -226,28 +229,114 @@ async function payee(provider: YaciProvider): Promise<string> {
     expect(await shopBalance()).toBe(5n * ADA);
     log("agentPay within policy: executed");
 
-    // --- Over max_per_tx: pending, then the owner approves it ------------
-    const big = await asAgent.agentPay(shop, 15n * ADA, "a bigger order");
+    // --- Over max_per_tx: an intent on-chain, approved by id --------------
+    const big = await asAgent.agentPay(shop, 15n * ADA, "invoice A-1001, a bigger order");
     expect(big.status).toBe("pending_approval");
     if (big.status !== "pending_approval") throw new Error("unreachable");
     expect(big.reason).toMatch(/per-transaction/);
-    expect(big.intent).toMatchObject({ to: shop, amount: 15n * ADA, reason: "a bigger order" });
-    await sign(await asOwner.ownerApprove(big.intent), walletAddress);
+    expect(big.intent).toMatchObject({
+      to: shop,
+      amount: 15n * ADA,
+      reason: "invoice A-1001, a bigger order",
+    });
+    expect(big.intent.id).toMatch(/^[0-9a-f]{64}$/);
+    await waitForTx(provider, big.intent.id, agentAddress);
+    const listedA = await asOwner.listIntents();
+    expect(listedA).toHaveLength(1);
+    expect(listedA[0]).toMatchObject({
+      id: big.intent.id,
+      to: shop,
+      amount: 15n * ADA,
+      reason: "invoice A-1001, a bigger order",
+      status: "pending",
+    });
+    // The agent reads the same queue, from its own address.
+    expect((await asAgent.listIntents()).map((i) => i.status)).toEqual(["pending"]);
+    const approveTx = await asOwner.ownerApprove(big.intent.id);
+    await sign(approveTx, walletAddress);
     state = await asOwner.getState();
     expect(state.lovelace).toBe(50n * ADA);
     expect(state.spentInWindow).toBe(5n * ADA); // approved spends do not count
     expect(await shopBalance()).toBe(20n * ADA);
-    log("over max_per_tx: pending, owner approved");
+    expect((await asOwner.listIntents())[0]).toMatchObject({
+      id: big.intent.id,
+      status: "approved",
+      resolvedBy: approveTx.txHash,
+    });
+    // Approving twice is refused.
+    await expect(asOwner.ownerApprove(big.intent.id)).rejects.toThrow(/already approved/);
+    const history = await asOwner.history();
+    expect(history.slice(0, 2)).toMatchObject([
+      {
+        kind: "approved_payment",
+        txHash: approveTx.txHash,
+        delta: -15n * ADA,
+        reason: "invoice A-1001, a bigger order",
+        intent: big.intent.id,
+        to: [{ address: shop, lovelace: 15n * ADA }],
+      },
+      { kind: "agent_payment", txHash: paid.txHash, delta: -5n * ADA, reason: "coffee beans" },
+    ]);
+    log("over max_per_tx: intent on-chain, approved by id, in the history");
 
-    // --- Blacklisted: rejected; unknown destination: pending ---------------
+    // --- Blacklisted: rejected; unknown destination: intent, rejected -------
     expect(await asAgent.agentPay(denied, 2n * ADA, "x")).toMatchObject({ status: "rejected" });
+    expect(await asAgent.agentPay(shop, 1n * ADA, "  ")).toMatchObject({
+      status: "rejected",
+      reason: expect.stringMatching(/reason/),
+    });
     await expect(asOwner.ownerApprove({ to: denied, amount: 2n * ADA })).rejects.toThrow(
       /blacklisted/,
     );
-    expect(await asAgent.agentPay(stranger, 2n * ADA, "x")).toMatchObject({
-      status: "pending_approval",
-    });
-    log("blacklisted rejected, unknown destination pending");
+    const unknown = await asAgent.agentPay(stranger, 2n * ADA, "invoice B-7");
+    expect(unknown.status).toBe("pending_approval");
+    if (unknown.status !== "pending_approval") throw new Error("unreachable");
+    await waitForTx(provider, unknown.intent.id, agentAddress);
+    const rejectTx = await asOwner.ownerReject(unknown.intent.id);
+    await sign(rejectTx, agentAddress);
+    const topup = (await provider.fetchUTxOs(rejectTx.txHash)).filter(
+      (u) => u.output.address === agentAddress,
+    );
+    expect(
+      topup.map((u) => u.output.amount.map((a) => [a.unit, a.quantity])),
+    ).toEqual([[["lovelace", "1000000"]]]);
+    await expect(asOwner.ownerApprove(unknown.intent.id)).rejects.toThrow(/already rejected/);
+
+    // --- A forged intent (a third key, sent to the agent's address) -------
+    {
+      const forger = freshWallet(provider);
+      await forger.init();
+      const forgerAddress = await forger.getChangeAddress();
+      await provider.addressTopup(forgerAddress, "20");
+      await poll(
+        () => provider.fetchAddressUTxOs(forgerAddress),
+        (u) => u.length > 0,
+      );
+      const forged = await asAgent.builder.build(
+        [
+          output({ address: agentAddress, value: { lovelace: 2n * ADA } }),
+          metadata({
+            metadataLabel: AGENT_WALLET_METADATA_LABEL,
+            value: encodeMessage({
+              type: "intent",
+              wallet: created.deployment.policyId,
+              to: stranger,
+              amount: 40n * ADA,
+              reason: "forged",
+              createdAt: Date.now(),
+            }),
+          }),
+        ],
+        { payer: forger },
+      );
+      await sign(forged, agentAddress);
+    }
+    const listedB = await asOwner.listIntents();
+    expect(listedB.map((i) => [i.id, i.status])).toEqual([
+      [unknown.intent.id, "rejected"],
+      [big.intent.id, "approved"],
+    ]);
+    log("unknown destination: intent rejected, agent topped up; forged intent ignored");
 
     // --- Hand-built AgentSpend to a non-whitelisted address ---------------
     // Built from raw parts, bypassing the SDK: only the validator stands in
@@ -302,7 +391,9 @@ async function payee(provider: YaciProvider): Promise<string> {
     // --- Wallet pause -----------------------------------------------------
     await sign(await asOwner.pause(), walletAddress);
     expect((await asOwner.getState()).paused).toBe(true);
-    expect(await asAgent.agentPay(shop, 1n * ADA, "x")).toMatchObject({
+    // (requestApproval: false: the decision only, no intent tx, keeping the
+    // agent's UTxOs free for the hand-built tx right after.)
+    expect(await asAgent.agentPay(shop, 1n * ADA, "x", { requestApproval: false })).toMatchObject({
       status: "pending_approval",
       reason: expect.stringMatching(/paused/),
     });
@@ -313,7 +404,7 @@ async function payee(provider: YaciProvider): Promise<string> {
 
     // --- Global kill switch -----------------------------------------------
     await setProtocolPaused(true);
-    expect(await asAgent.agentPay(shop, 1n * ADA, "x")).toMatchObject({
+    expect(await asAgent.agentPay(shop, 1n * ADA, "x", { requestApproval: false })).toMatchObject({
       status: "pending_approval",
       reason: expect.stringMatching(/protocol-wide/),
     });
@@ -369,7 +460,7 @@ async function payee(provider: YaciProvider): Promise<string> {
     const expiredAt = (await chainTime(provider)) - 60_000;
     await sign(await asOwner.updatePolicy({ agentValidUntil: expiredAt }), walletAddress);
     expect((await asOwner.getState()).agentValidUntil).toBe(expiredAt);
-    expect(await asAgent.agentPay(shop, 1n * ADA, "x")).toMatchObject({
+    expect(await asAgent.agentPay(shop, 1n * ADA, "x", { requestApproval: false })).toMatchObject({
       status: "pending_approval",
       reason: expect.stringMatching(/expired/),
     });

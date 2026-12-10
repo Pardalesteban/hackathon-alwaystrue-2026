@@ -15,6 +15,9 @@ node_modules/
 off-chain/.env
 # Local devnet deployments (a devnet restarts from a new genesis).
 off-chain/deployments/devnet.json
+# The MCP server's secrets (AGENT_MNEMONIC, provider keys). mcp/dist and
+# mcp/node_modules are covered by the dist/ and node_modules/ rules above.
+mcp/.env.local
 
 # IDE
 .idea/

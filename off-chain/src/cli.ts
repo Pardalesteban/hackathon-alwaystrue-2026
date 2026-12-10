@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 
-import type { BuiltTx } from "@meshsdk/core";
+import { type BuiltTx, MeshWallet } from "@meshsdk/core";
 
 import {
   AgentWallet,
   createWallet,
+  lovelaceToAda,
   paymentKeyHash,
   type WalletPolicy,
   type WalletState,
@@ -16,6 +17,7 @@ import {
   deploymentPath,
   loadDeployment,
   loadEnv,
+  loadEnvFiles,
   openDeployment,
   saveDeployment,
   topupOnDevnet,
@@ -36,13 +38,21 @@ import { launchSettings, settingsRefFor } from "./settings.js";
 //   npx tsx src/cli.ts wallet-create <policy.json> <lovelace>
 //   npx tsx src/cli.ts wallet-state
 //   npx tsx src/cli.ts wallet-deposit <lovelace>
-//   npx tsx src/cli.ts wallet-pay <to> <lovelace> [reason]       (agent)
-//   npx tsx src/cli.ts wallet-approve <to> <lovelace>
+//   npx tsx src/cli.ts wallet-pay <to> <lovelace> <reason>       (agent)
+//   npx tsx src/cli.ts wallet-pending
+//   npx tsx src/cli.ts wallet-approve <intentId> | wallet-reject <intentId>
+//   npx tsx src/cli.ts wallet-history
 //   npx tsx src/cli.ts wallet-update <policy.json>
 //   npx tsx src/cli.ts wallet-pause | wallet-unpause
 //   npx tsx src/cli.ts wallet-withdraw <lovelace|all>
+//   npx tsx src/cli.ts keys [preview|preprod|mainnet]   (new mnemonics, printed only)
+//   npx tsx src/cli.ts addresses
+//   npx tsx src/cli.ts mcp-env                          (config lines for ../mcp)
+//
+// Exit status: 0 when the command did what it says, including a payment that
+// was rejected by the policy or is waiting for the owner; 1 on an error.
 
-const ada = (lovelace: bigint) => `${Number(lovelace) / 1_000_000} ADA`;
+const ada = (lovelace: bigint) => `${lovelaceToAda(lovelace)} ADA`;
 
 function requireEnv(): AgentWalletEnv {
   if (!hasBundledBlueprint()) {
@@ -130,11 +140,15 @@ function keyHash(value: string): string {
   return /^[0-9a-f]{56}$/i.test(value) ? value.toLowerCase() : paymentKeyHash(value);
 }
 
-function parsePolicyFile(path: string): Partial<WalletPolicy> {
+/** A policy file's fields, plus the agent's address when `agent` is one. */
+function parsePolicyFile(path: string): Partial<WalletPolicy> & { agentAddress?: string } {
   const file = JSON.parse(readFileSync(path, "utf-8")) as PolicyFile;
-  const policy: Partial<WalletPolicy> = {};
+  const policy: Partial<WalletPolicy> & { agentAddress?: string } = {};
   if (file.owner !== undefined) policy.owner = keyHash(file.owner);
-  if (file.agent !== undefined) policy.agent = keyHash(file.agent);
+  if (file.agent !== undefined) {
+    policy.agent = keyHash(file.agent);
+    if (policy.agent !== file.agent.toLowerCase()) policy.agentAddress = file.agent;
+  }
   if (file.agentValidUntil !== undefined) {
     policy.agentValidUntil =
       typeof file.agentValidUntil === "number"
@@ -211,9 +225,8 @@ async function settingsInit(applyDelay: number): Promise<void> {
 
 async function setProtocolPaused(paused: boolean): Promise<void> {
   const env = requireEnv();
-  const { settings, provider, wallet } = await open(env, "owner");
+  const { settings, provider } = await open(env, "owner");
   if (!settings) throw new Error("No Settings instance yet: just settings-init");
-  const address = await wallet.getChangeAddress();
 
   const state = await settings.read();
   if (state.paused === paused && state.pending === null) {
@@ -226,12 +239,14 @@ async function setProtocolPaused(paused: boolean): Promise<void> {
     console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
   } else {
     const proposal = await settings.proposePaused(paused);
-    console.log(`Proposed pause_protocol = ${paused}: ${await submit(proposal.built, provider, address)}`);
+    console.log(
+      `Proposed pause_protocol = ${paused}: ${await submit(proposal.built, provider, settings.ref.address)}`,
+    );
     applyAfter = proposal.applyAfter;
   }
   console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it...`);
   await waitUntil(provider, applyAfter);
-  const txHash = await submit(await settings.apply(), provider, address);
+  const txHash = await submit(await settings.apply(), provider, settings.ref.address);
   console.log(`Applied pause_protocol = ${paused}: ${txHash}`);
 }
 
@@ -246,12 +261,13 @@ async function walletCreate(policyPath: string, lovelace: bigint): Promise<void>
 
   const file = parsePolicyFile(policyPath);
   let agent = file.agent;
+  let agentAddress = file.agentAddress;
   if (agent === undefined) {
     if (!env.agentMnemonic) {
       throw new Error("Give `agent` in the policy file, or set AGENT_MNEMONIC.");
     }
     const agentWallet = await connect(env, "agent");
-    const agentAddress = await agentWallet.wallet.getChangeAddress();
+    agentAddress = await agentWallet.wallet.getChangeAddress();
     agent = paymentKeyHash(agentAddress);
     if (await topupOnDevnet(provider, agentAddress, "100")) {
       console.log(`Funded the agent ${agentAddress.slice(0, 20)}... (fees, collateral).`);
@@ -269,12 +285,18 @@ async function walletCreate(policyPath: string, lovelace: bigint): Promise<void>
     paused: file.paused ?? false,
   };
   const settings = settingsRefFor(deployment.settings, env.networkId);
-  const created = await createWallet({ provider, network, wallet, settings }, policy, lovelace);
+  const created = await createWallet(
+    { provider, network, wallet, settings, agentAddress },
+    policy,
+    lovelace,
+  );
   const txHash = await submit(created.built, provider, created.deployment.address);
   saveDeployment({ ...deployment, wallet: created.deployment });
   console.log(`Agent Wallet created with ${ada(lovelace)}.`);
   console.log(`  address:   ${created.deployment.address}`);
   console.log(`  policy id: ${created.deployment.policyId}`);
+  if (agentAddress) console.log(`  agent:     ${agentAddress}`);
+  else console.log("  agent address unknown: give `agent` as an address to read its intents.");
   console.log(`  tx:        ${txHash}`);
   console.log(`  saved to ${deploymentPath(env.deploymentName)}`);
 }
@@ -304,6 +326,19 @@ async function ownerTx(
   console.log(`  tx: ${txHash}`);
 }
 
+/** The policy's agent is now `agent`: keep the recorded agent address in step. */
+function recordAgentAddress(agent: string, agentAddress: string | undefined): void {
+  const env = requireEnv();
+  const deployment = loadDeployment(env.deploymentName);
+  if (!deployment.wallet) return;
+  const { agentAddress: old, ...wallet } = deployment.wallet;
+  const next = agentAddress ?? (old && paymentKeyHash(old) === agent ? old : undefined);
+  saveDeployment({ ...deployment, wallet: next ? { ...wallet, agentAddress: next } : wallet });
+  if (!next) {
+    console.log("Give `agent` as an address in the policy file to read the new agent's intents.");
+  }
+}
+
 async function walletPay(to: string, lovelace: bigint, reason: string): Promise<void> {
   const env = requireEnv();
   const { agentWallet, provider } = await openWallet(env, "agent");
@@ -311,20 +346,112 @@ async function walletPay(to: string, lovelace: bigint, reason: string): Promise<
   switch (result.status) {
     case "executed":
       await waitForTx(provider, result.txHash, agentWallet.deployment.address);
-      console.log(`Executed: paid ${ada(lovelace)} to ${to}.`);
+      console.log(`Status: executed. Paid ${ada(lovelace)} to ${to}.`);
       console.log(`  tx: ${result.txHash}`);
       break;
     case "rejected":
-      console.log(`Rejected: ${result.reason}`);
-      process.exitCode = 2;
+      console.log(`Status: rejected. ${result.reason}`);
       break;
     case "pending_approval":
-      console.log(`Needs the owner's approval: ${result.reason}`);
-      console.log(`  intent ${result.intent.id}; the owner can approve it with:`);
-      console.log(`  just wallet-approve ${to} ${lovelace}`);
-      process.exitCode = 3;
+      await waitForTx(provider, result.intent.id);
+      console.log(`Status: pending_approval. ${result.reason}`);
+      console.log(`  intent ${result.intent.id} published on-chain; the owner can run:`);
+      console.log(`  just wallet-approve ${result.intent.id}`);
+      console.log(`  just wallet-reject ${result.intent.id}`);
       break;
   }
+}
+
+/** The wallet as the owner when OWNER_MNEMONIC is set, else as the agent. */
+const reader = (env: AgentWalletEnv) => openWallet(env, env.ownerMnemonic ? "owner" : "agent");
+
+async function walletPending(): Promise<void> {
+  const env = requireEnv();
+  const { agentWallet } = await reader(env);
+  const intents = await agentWallet.listIntents();
+  if (intents.length === 0) {
+    console.log("No payment requests from the agent.");
+    return;
+  }
+  for (const i of intents) {
+    const when = new Date(i.blockTime || i.createdAt).toISOString();
+    console.log(`${i.status.padEnd(8)} ${i.id}`);
+    console.log(`         ${ada(i.amount)} to ${i.to}`);
+    console.log(`         reason: ${i.reason}`);
+    console.log(`         requested ${when}${i.resolvedBy ? `; settled by tx ${i.resolvedBy}` : ""}`);
+  }
+}
+
+async function walletHistory(): Promise<void> {
+  const env = requireEnv();
+  const { agentWallet } = await reader(env);
+  const entries = await agentWallet.history();
+  if (entries.length === 0) {
+    console.log("No transactions yet.");
+    return;
+  }
+  for (const e of entries) {
+    const when = e.blockTime ? new Date(e.blockTime).toISOString() : "unknown time";
+    console.log(`${when} ${e.kind.padEnd(16)} ${ada(e.delta).padStart(14)}  tx ${e.txHash}`);
+    for (const to of e.to) console.log(`    to ${to.address} (${ada(to.lovelace)})`);
+    if (e.reason) console.log(`    reason: ${e.reason}`);
+    if (e.intent) console.log(`    intent: ${e.intent}`);
+  }
+}
+
+/** New owner and agent mnemonics, printed to the terminal only (never saved). */
+async function keys(networkArg: string | undefined): Promise<void> {
+  loadEnvFiles([".env.local", ".env", "../.env"]);
+  const network = networkArg ?? (process.env.CARDANO_NETWORK?.trim() || "preview");
+  if (!["preview", "preprod", "mainnet"].includes(network)) {
+    throw new Error("usage: keys [preview|preprod|mainnet]");
+  }
+  const networkId = network === "mainnet" ? 1 : 0;
+  console.log(`New keys for ${network}. Nothing is written to disk: copy them into .env.local`);
+  console.log("(gitignored) and keep a backup. Anyone with a mnemonic controls its funds.\n");
+  for (const role of ["OWNER", "AGENT"] as const) {
+    const words = MeshWallet.brew() as string[];
+    const wallet = new MeshWallet({ networkId, key: { type: "mnemonic", words } });
+    await wallet.init();
+    const address = await wallet.getChangeAddress();
+    console.log(`${role}_MNEMONIC=${words.join(" ")}`);
+    console.log(`# ${role.toLowerCase()} address: ${address}`);
+    console.log(`# ${role.toLowerCase()} key hash: ${paymentKeyHash(address)}\n`);
+  }
+  console.log("Fund both addresses (the agent needs a few ADA for its own fees), e.g. from");
+  console.log("the testnet faucet: https://docs.cardano.org/cardano-testnets/tools/faucet");
+}
+
+async function addresses(): Promise<void> {
+  const env = requireEnv();
+  const deployment = loadDeployment(env.deploymentName);
+  for (const role of ["owner", "agent"] as const) {
+    const mnemonic = role === "owner" ? env.ownerMnemonic : env.agentMnemonic;
+    if (!mnemonic) {
+      console.log(`${role.padEnd(6)}  (${role.toUpperCase()}_MNEMONIC not set)`);
+      continue;
+    }
+    const wallet = new MeshWallet({ networkId: env.networkId, key: { type: "mnemonic", words: mnemonic } });
+    await wallet.init();
+    console.log(`${role.padEnd(6)}  ${await wallet.getChangeAddress()}`);
+  }
+  console.log(`wallet  ${deployment.wallet?.address ?? `(none in ${deploymentPath(env.deploymentName)})`}`);
+  if (deployment.wallet?.agentAddress) {
+    console.log(`        agent recorded in the deployment: ${deployment.wallet.agentAddress}`);
+  }
+}
+
+/** The lines ../mcp needs (public data only; the agent mnemonic is not printed). */
+function mcpEnv(): void {
+  const env = requireEnv();
+  const deployment = loadDeployment(env.deploymentName);
+  if (!deployment.wallet) {
+    throw new Error(`No Agent Wallet in ${deploymentPath(env.deploymentName)}. Create one first.`);
+  }
+  console.log("# Agent Wallet deployment for the MCP server: add these lines to mcp/.env.local,");
+  console.log("# with AGENT_MNEMONIC and, off a local devnet, a provider key (see mcp/.env.example).");
+  console.log(`CARDANO_NETWORK=${env.network}`);
+  console.log(`AGENT_WALLET_DEPLOYMENT=${JSON.stringify(deployment.wallet)}`);
 }
 
 async function main(): Promise<void> {
@@ -352,20 +479,37 @@ async function main(): Promise<void> {
       return ownerTx((w) => w.deposit(amount), `Deposited ${ada(amount)}.`);
     }
     case "wallet-pay": {
-      if (!args[0]) throw new Error("usage: wallet-pay <to> <lovelace> [reason]");
-      const amount = lovelaceArg(args[1], "wallet-pay <to> <lovelace> [reason]");
-      return walletPay(args[0], amount, args.slice(2).join(" ") || "CLI payment");
+      const usage = "wallet-pay <to> <lovelace> <reason>";
+      if (!args[0]) throw new Error(`usage: ${usage}`);
+      const amount = lovelaceArg(args[1], usage);
+      return walletPay(args[0], amount, args.slice(2).join(" "));
     }
+    case "wallet-pending":
+      return walletPending();
+    case "wallet-history":
+      return walletHistory();
     case "wallet-approve": {
-      if (!args[0]) throw new Error("usage: wallet-approve <to> <lovelace>");
-      const to = args[0];
-      const amount = lovelaceArg(args[1], "wallet-approve <to> <lovelace>");
-      return ownerTx((w) => w.ownerApprove({ to, amount }), `Approved: paid ${ada(amount)} to ${to}.`);
+      const id = args[0];
+      if (!id) throw new Error("usage: wallet-approve <intentId>");
+      return ownerTx((w) => w.ownerApprove(id), `Approved intent ${id}: paid.`);
     }
+    case "wallet-reject": {
+      const id = args[0];
+      if (!id) throw new Error("usage: wallet-reject <intentId>");
+      return ownerTx((w) => w.ownerReject(id), `Rejected intent ${id}; 1 ADA sent to the agent.`);
+    }
+    case "keys":
+      return keys(args[0]);
+    case "addresses":
+      return addresses();
+    case "mcp-env":
+      return mcpEnv();
     case "wallet-update": {
       if (!args[0]) throw new Error("usage: wallet-update <policy.json>");
-      const changes = parsePolicyFile(args[0]);
-      return ownerTx((w) => w.updatePolicy(changes), "Policy updated.");
+      const { agentAddress, ...changes } = parsePolicyFile(args[0]);
+      await ownerTx((w) => w.updatePolicy(changes), "Policy updated.");
+      if (changes.agent !== undefined) recordAgentAddress(changes.agent, agentAddress);
+      return;
     }
     case "wallet-pause":
       return ownerTx((w) => w.pause(), "Agent Wallet paused: the agent cannot spend.");
@@ -382,7 +526,8 @@ async function main(): Promise<void> {
       throw new Error(
         `Unknown command "${command}". Use: status | settings-init | protocol-pause | ` +
           "protocol-unpause | wallet-create | wallet-state | wallet-deposit | wallet-pay | " +
-          "wallet-approve | wallet-update | wallet-pause | wallet-unpause | wallet-withdraw",
+          "wallet-pending | wallet-approve | wallet-reject | wallet-history | wallet-update | " +
+          "wallet-pause | wallet-unpause | wallet-withdraw | keys | addresses | mcp-env",
       );
   }
 }
