@@ -52,7 +52,14 @@ export function SettingsNotice() {
           <p className="nonblocking-text">{t(text)}</p>
         </div>
       </div>
-      <Cli commands={[t("system.settingsCmd1"), t("system.settingsCmd2")]} title="Terminal" />
+      <Cli
+        commands={
+          config.settingsIssue === "missing"
+            ? [t("system.settingsCmd1"), t("system.settingsCmd2")]
+            : [t("system.settingsCmd2")]
+        }
+        title="Terminal"
+      />
     </section>
   );
 }

@@ -472,7 +472,8 @@ function frontendEnv(): void {
   console.log("# (optionally with VITE_BLOCKFROST_PROJECT_ID; see frontend/.env.example).");
   console.log(`VITE_CARDANO_NETWORK=${env.network}`);
   if (env.provider.kind === "yaci") console.log(`VITE_INDEXER_URL=${env.provider.url}`);
-  console.log(`VITE_SETTINGS_SEED_UTXO=${seedUtxo.txHash}#${seedUtxo.outputIndex}`);
+  // Quoted: dotenv (Vite) reads an unquoted "#" as the start of a comment.
+  console.log(`VITE_SETTINGS_SEED_UTXO="${seedUtxo.txHash}#${seedUtxo.outputIndex}"`);
   console.log(`VITE_SETTINGS_AUTH_KEY_HASH=${authKeyHash}`);
   console.log(`VITE_SETTINGS_APPLY_DELAY_MS=${applyDelay}`);
   if (deployment.wallet) {
