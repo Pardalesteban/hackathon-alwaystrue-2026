@@ -69,7 +69,10 @@ export function TxModal() {
               <div className="step-content">
                 <div className="step-row-head">
                   <span className="step-name">{t(`tx.step.${step}` as MessageKey)}</span>
-                  <span className="step-tag">{t(tag(i))}</span>
+                  <span className="step-tag">
+                    {i === active && !error && !done ? <DotSpinner /> : null}
+                    {t(tag(i))}
+                  </span>
                 </div>
                 {i === active || (step === "submitted" && txHash && i <= active) ? (
                   <p className="step-desc">
@@ -126,5 +129,16 @@ export function TxModal() {
         </div>
       </article>
     </Modal>
+  );
+}
+
+/** A ring of dots turning while a step is in progress (decorative). */
+function DotSpinner() {
+  return (
+    <span className="dot-spinner" aria-hidden="true">
+      {Array.from({ length: 8 }, (_, i) => (
+        <i key={i} style={{ transform: `rotate(${i * 45}deg)` }} />
+      ))}
+    </span>
   );
 }
