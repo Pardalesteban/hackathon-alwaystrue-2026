@@ -21,6 +21,9 @@ import {
 } from "../lib/policyForm";
 import { formatOutRef } from "../lib/walletId";
 
+/** Smallest initial deposit: the network's minimum for the wallet's state output. */
+const MIN_DEPOSIT_LOVELACE = 3_000_000n;
+
 type Step = 1 | 2 | 3 | 4;
 
 export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; onCancel(): void }) {
@@ -76,7 +79,9 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
     return result.policy;
   };
   const validateDeposit = (): boolean => {
-    if (deposit === null || deposit <= 0n) {
+    // The state output needs ~1.6 ADA of min-UTxO with empty lists and more
+    // with full ones (datum size); 3 ADA covers the largest policy.
+    if (deposit === null || deposit < MIN_DEPOSIT_LOVELACE) {
       setDepositError("create.depositMin");
       return false;
     }

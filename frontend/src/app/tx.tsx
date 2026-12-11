@@ -35,7 +35,15 @@ type TxApi = {
   run(request: TxRequest): void;
   retry(): void;
   close(): void;
+  /**
+   * Abandon the transaction in progress. Before it is submitted nothing reaches
+   * the chain (a signature that arrives later is discarded); once submitted it
+   * cannot be undone, and this only stops following it.
+   */
+  cancel(): void;
   busy: boolean;
+  /** True while cancelling still prevents the tx from reaching the chain. */
+  cancellable: boolean;
 };
 
 const Ctx = createContext<TxApi | null>(null);
@@ -44,10 +52,14 @@ export function TxProvider({ children }: { children: ReactNode }) {
   const { provider } = useSession();
   const [current, setCurrent] = useState<TxState | null>(null);
   const built = useRef<BuiltTx | null>(null);
+  // The request being executed; a cancelled one is no longer here.
+  const active = useRef<TxRequest | null>(null);
 
   const execute = useCallback(
     async (request: TxRequest, from: TxPhase) => {
       let phase: TxPhase = from;
+      active.current = request;
+      const live = () => active.current === request;
       const set = (patch: Partial<TxState>) =>
         setCurrent((s) => (s && s.request === request ? { ...s, ...patch } : s));
       try {
@@ -56,9 +68,12 @@ export function TxProvider({ children }: { children: ReactNode }) {
           set({ phase, error: null });
           built.current = null;
           const tx = await request.build();
+          if (!live()) return;
           phase = "signing";
           set({ phase });
           await tx.sign();
+          // Cancelled while the wallet was open: never submit it.
+          if (!live()) return;
           built.current = tx;
           phase = "submitting";
         }
@@ -70,9 +85,11 @@ export function TxProvider({ children }: { children: ReactNode }) {
         }
         set({ phase: "confirming", error: null, txHash: tx.txHash });
         await waitForTx(provider, tx.txHash, request.waitAddress?.(tx));
+        if (!live()) return;
         set({ phase: "confirmed" });
         request.onConfirmed?.(tx.txHash);
       } catch (error) {
+        if (!live()) return;
         set({ phase, error: describeError(error) });
       }
     },
@@ -97,8 +114,17 @@ export function TxProvider({ children }: { children: ReactNode }) {
     built.current = null;
   }, []);
 
+  const cancel = useCallback(() => {
+    active.current = null;
+    setCurrent(null);
+    built.current = null;
+  }, []);
+
   const busy = current !== null && current.error === null && current.phase !== "confirmed";
-  return <Ctx.Provider value={{ current, run, retry, close, busy }}>{children}</Ctx.Provider>;
+  const cancellable = busy && (current.phase === "building" || current.phase === "signing");
+  return (
+    <Ctx.Provider value={{ current, run, retry, close, cancel, busy, cancellable }}>{children}</Ctx.Provider>
+  );
 }
 
 export function useTx(): TxApi {

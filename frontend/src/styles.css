@@ -4647,3 +4647,20 @@ body.is-disconnected .desktop-nav,
   }
 }
 
+
+/* Inline confirmation before cancelling or hiding a transaction in progress. */
+.tx-cancel-confirm {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-ink);
+  display: grid;
+  gap: 8px;
+}
+
+.tx-cancel-confirm p {
+  margin: 0;
+  font-size: 13.5px;
+}

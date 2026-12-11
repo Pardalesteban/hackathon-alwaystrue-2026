@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import { useI18n } from "../app/i18n";
 import { useSession } from "../app/session";
 import { type TxPhase, useTx } from "../app/tx";
@@ -28,7 +30,11 @@ function stepIndex(phase: TxPhase): number {
 export function TxModal() {
   const { t } = useI18n();
   const { config, connection } = useSession();
-  const { current, close, retry, busy } = useTx();
+  const { current, close, retry, busy, cancel, cancellable } = useTx();
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  // A new transaction (or none) never starts with the confirmation open.
+  const currentRequest = current?.request;
+  useEffect(() => setConfirmCancel(false), [currentRequest]);
   if (!current) return null;
   const { request, phase, error, txHash } = current;
   const active = stepIndex(phase);
@@ -41,7 +47,7 @@ export function TxModal() {
     error && i === active ? "tx.tag.error" : i < active ? "tx.tag.done" : i === active ? "tx.tag.active" : "tx.tag.waiting";
 
   return (
-    <Modal labelledBy="tx-title" onClose={busy ? undefined : close} className="modal-shell">
+    <Modal labelledBy="tx-title" onClose={busy ? () => setConfirmCancel(true) : close} className="modal-shell">
       <article className="tx-card">
         <div className={`tx-top-stripe ${done ? "is-done" : error ? "is-error" : ""}`} />
         <div className="tx-header">
@@ -58,7 +64,7 @@ export function TxModal() {
                 {t("tx.step.confirmed")}
               </Stamp>
             ) : null}
-            {!busy ? <CloseButton onClick={close} label={t("tx.close")} /> : null}
+            <CloseButton onClick={busy ? () => setConfirmCancel(true) : close} label={t("tx.close")} />
           </div>
         </div>
 
@@ -109,6 +115,28 @@ export function TxModal() {
           </div>
         ) : null}
 
+        {busy && confirmCancel ? (
+          <div className="tx-cancel-confirm" role="alertdialog" aria-labelledby="tx-cancel-title">
+            <strong id="tx-cancel-title">{t(cancellable ? "tx.cancelTitle" : "tx.hideTitle")}</strong>
+            <p>{t(cancellable ? "tx.cancelText" : "tx.hideText")}</p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setConfirmCancel(false);
+                  cancel();
+                }}
+              >
+                {t(cancellable ? "tx.cancelYes" : "tx.hideYes")}
+              </button>
+              <button type="button" className="btn btn-subtle btn-sm" onClick={() => setConfirmCancel(false)}>
+                {t("tx.cancelNo")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="voucher-tear" />
         <div className="tx-foot">
           <span style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
@@ -123,6 +151,10 @@ export function TxModal() {
             {!busy ? (
               <button type="button" className="btn btn-subtle btn-sm" onClick={close}>
                 {t("tx.close")}
+              </button>
+            ) : !confirmCancel ? (
+              <button type="button" className="btn btn-subtle btn-sm" onClick={() => setConfirmCancel(true)}>
+                {t(cancellable ? "tx.cancel" : "tx.hide")}
               </button>
             ) : null}
           </div>
