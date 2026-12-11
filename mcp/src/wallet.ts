@@ -6,7 +6,16 @@ import type { AgentPort, AgentWalletPort, WalletCheck } from "./tools.js";
 import { deploymentFromId, type WalletSelection, writeWalletChoice } from "./wallet-choice.js";
 
 /** How long `pay` waits for its transaction to reach a block. */
-const CONFIRM_TIMEOUT_MS = 90_000;
+/**
+ * How long a tool waits for its transaction to reach a block. A serverless
+ * host cuts a request short (Vercel: 60 s by default), so it waits less there;
+ * AGENT_CONFIRM_TIMEOUT_MS overrides either default.
+ */
+export function confirmTimeoutMs(serverless: boolean, env: NodeJS.ProcessEnv = process.env): number {
+  const set = Number((env.AGENT_CONFIRM_TIMEOUT_MS ?? "").trim());
+  if (Number.isFinite(set) && set > 0) return set;
+  return serverless ? 40_000 : 90_000;
+}
 
 type Connection = Awaited<ReturnType<typeof connect>>;
 
@@ -90,6 +99,12 @@ export class AgentRuntime implements AgentPort {
   async selectWallet(id: string): Promise<void> {
     const deployment = deploymentFromId(id, this.network, this.env.networkId, this.config.settings);
     if (typeof deployment === "string") throw new Error(deployment);
+    if (this.config.serverless) {
+      throw new Error(
+        "This server runs on a serverless host and cannot save the choice: set AGENT_WALLET_ID " +
+          "to this id in the host's environment and redeploy.",
+      );
+    }
     const normal = formatWalletId(deployment.seed);
     writeWalletChoice(this.config.paths.choiceFile, { network: this.network, id: normal });
     this.selection = { source: "file", id: normal, deployment };
@@ -110,6 +125,7 @@ export class AgentRuntime implements AgentPort {
   private async open(deployment: AgentWalletDeployment): Promise<AgentWalletPort> {
     const { provider, network, wallet } = await this.connection();
     const agentAddress = await this.agentAddress();
+    const serverless = this.config.serverless;
     const agentWallet = new AgentWallet({
       provider,
       network,
@@ -130,7 +146,7 @@ export class AgentRuntime implements AgentPort {
       agentPay: (to, lovelace, reason) => agentWallet.agentPay(to, lovelace, reason),
       async waitForTx(txHash, address) {
         try {
-          await waitForTx(provider, txHash, address, CONFIRM_TIMEOUT_MS);
+          await waitForTx(provider, txHash, address, confirmTimeoutMs(serverless));
           return true;
         } catch {
           return false;

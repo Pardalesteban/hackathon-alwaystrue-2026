@@ -23,6 +23,9 @@ mcp/.env.local
 # The MCP server's own agent key (mnemonic words) and its chosen Agent Wallet.
 mcp/.agent-key
 mcp/.agent-wallet.json
+# The HTTP server's access token, and the bundle assembled for Docker/Vercel.
+mcp/.http-token
+mcp/.deploy/
 
 # IDE
 .idea/

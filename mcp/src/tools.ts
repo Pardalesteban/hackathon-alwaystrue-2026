@@ -447,8 +447,9 @@ export async function useWallet(agent: AgentPort, input: { id: string }): Promis
       result: {
         status: "not_changed",
         message:
-          "AGENT_WALLET_DEPLOYMENT is set in this server's configuration and takes precedence: " +
-          "remove it (mcp/.env.local or the MCP client's env) to choose a wallet by id.",
+          "AGENT_WALLET_DEPLOYMENT or AGENT_WALLET_ID is set in this server's configuration and " +
+          "takes precedence: change it there (mcp/.env.local, the MCP client's env or the host's " +
+          "environment) to use another wallet.",
       },
       isError: true,
     };

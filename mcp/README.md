@@ -1,6 +1,7 @@
 # Agent Wallet MCP server
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server, over stdio,
+A [Model Context Protocol](https://modelcontextprotocol.io) server, over stdio
+or HTTP (see [Run it on another machine](#run-it-on-another-machine-docker-or-vercel)),
 that lets an AI agent pay from its **Agent Wallet**: the rule-bound spending
 account its owner funds from their own wallet. The agent signs with its own
 key; the `agent_wallet` validator enforces the owner's policy on-chain
@@ -98,7 +99,8 @@ wallet. The command contains the key: treat it like a password.
 | Network | `CARDANO_NETWORK` (environment, `mcp/.env.local`, root `.env`), else the network of `.agent-wallet.json`, else `preprod` |
 | Provider | `INDEXER_URL` (a local devnet), `BLOCKFROST_PROJECT_ID`, `DEMETER_API_KEY`, else Koios (same sources as the network) |
 | Agent key | `AGENT_MNEMONIC` (environment, then `mcp/.env.local`), else `mcp/.agent-key`, else a new key generated into it |
-| Agent Wallet | `AGENT_WALLET_DEPLOYMENT` (environment, then `mcp/.env.local`; the JSON line `just -f off-chain/Justfile mcp-env` prints), else `mcp/.agent-wallet.json` |
+| Agent Wallet | `AGENT_WALLET_DEPLOYMENT` (environment, then `mcp/.env.local`; the JSON line `just -f off-chain/Justfile mcp-env` prints), else `AGENT_WALLET_ID` (the wallet's id), else `mcp/.agent-wallet.json` |
+| HTTP access token | `MCP_AUTH_TOKEN` (at least 32 characters), else `mcp/.http-token`, else a new one generated into it (HTTP only) |
 
 `AGENT_MNEMONIC` and `AGENT_WALLET_DEPLOYMENT` are optional overrides (see
 `.env.example`); while `AGENT_WALLET_DEPLOYMENT` is set, `use_wallet` does not
@@ -111,6 +113,106 @@ networks or a local devnet, use `AGENT_WALLET_DEPLOYMENT`.
 
 Then ask the agent, for example: "What can you spend? Pay 5 ADA to addr_test1...
 for invoice 2026-0042."
+
+## Run it on another machine, Docker or Vercel
+
+Over stdio the AI client starts the server on its own machine. Over HTTP the
+server runs somewhere else (a Mac on the network, a container, Vercel) and the
+client connects to its URL. The agent's key then lives on that host, never on
+the client's machine.
+
+Every request to `/mcp` must carry `Authorization: Bearer <token>`. Whoever
+holds the token can make the agent pay, always within the wallet's on-chain
+policy (limits, whitelist, blacklist, expiry); the owner can pause it from the
+web app at any time. Keep the token secret and serve the internet over HTTPS
+only. `GET /health` answers without the token and tells only that it is up.
+
+The server is stateless: each request gets a fresh MCP session over the same
+agent, so any instance can answer any request.
+
+### Another machine
+
+On that machine, clone the project and run:
+
+```bash
+just setup                                    # network and provider key
+just build
+just -f mcp/Justfile agent-http 0.0.0.0       # serve the network (default: this machine only)
+just -f mcp/Justfile http-command http://<its-ip>:8787/mcp
+```
+
+The first start generates the agent's key (`mcp/.agent-key`) and the access
+token (`mcp/.http-token`). `http-command` prints the registration line, token
+included; run it in the machine with the AI client:
+
+```bash
+claude mcp add -s user --transport http agent-wallet http://<its-ip>:8787/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Plain HTTP is fine inside a trusted network. Across the internet, put HTTPS in
+front (a reverse proxy such as Caddy, or a tunnel such as Tailscale).
+
+### Docker
+
+Build the image (it carries the SDK with the blueprint and the Settings, so it
+needs neither Aiken nor the repository at run time):
+
+```bash
+just build
+just -f mcp/Justfile docker-build
+docker run -d --name agent-wallet-mcp --restart unless-stopped -p 8787:8787 \
+  -v agent-wallet-data:/data \
+  -e CARDANO_NETWORK=preprod -e DEMETER_API_KEY=<key> \
+  agent-wallet-mcp
+docker exec agent-wallet-mcp node dist/cli.js agent        # its address and fee balance
+docker exec agent-wallet-mcp cat /data/.http-token         # the access token
+```
+
+The key, the chosen wallet and the token live in the `/data` volume: without
+`-v` they are lost with the container. `AGENT_MNEMONIC`, `AGENT_WALLET_ID` and
+`MCP_AUTH_TOKEN` can be passed with `-e` instead. To move the image to another
+host: `docker save agent-wallet-mcp | gzip > agent-wallet-mcp.tar.gz`, then
+`docker load` there.
+
+### Vercel
+
+Vercel runs the server as a function with no persistent disk, so it cannot
+generate nor save anything: everything comes from the project's environment.
+In the Vercel project (Settings → Environment Variables, marked Sensitive):
+
+| Variable | Value |
+|----------|-------|
+| `MCP_AUTH_TOKEN` | `openssl rand -hex 32` |
+| `AGENT_MNEMONIC` | the agent's words (e.g. those of `mcp/.agent-key`) |
+| `AGENT_WALLET_ID` | the wallet's id (`<tx hash>#<index>`) |
+| `CARDANO_NETWORK` | `preprod` |
+| `DEMETER_API_KEY` or `BLOCKFROST_PROJECT_ID` | the provider key (else Koios) |
+
+Then deploy (the first time it asks to log in and to create or link a project):
+
+```bash
+just build
+just -f mcp/Justfile vercel-deploy
+claude mcp add -s user --transport http agent-wallet https://<project>.vercel.app/mcp \
+  --header "Authorization: Bearer <MCP_AUTH_TOKEN>"
+```
+
+There, `use_wallet` cannot save a choice: change `AGENT_WALLET_ID` and
+redeploy. A request lasts at most 60 s, so `pay` waits 40 s for its block
+(`AGENT_CONFIRM_TIMEOUT_MS` changes it); if it is not in one yet, it says so
+and the model is told not to pay again. The agent's words are then held by
+Vercel: give that agent only what its policy should let it spend.
+
+### Clients
+
+Any client that speaks MCP over Streamable HTTP with a custom header works the
+same way: Claude Code (above), Cursor (`"url"` and `"headers"` in its
+`mcpServers` entry), Gemini CLI (`"httpUrl"` and `"headers"`), Codex (`url` and `http_headers` in
+`~/.codex/config.toml`). Claude Desktop and claude.ai custom connectors expect
+OAuth instead of a fixed token; from Claude Desktop, use the local bridge
+`npx mcp-remote <url> --header "Authorization: Bearer <token>"` as the
+command.
 
 ## Test it
 
@@ -137,7 +239,7 @@ npx @modelcontextprotocol/inspector --cli node mcp/dist/index.js \
 ## Limits
 
 - One Agent Wallet at a time per server (the selected one).
-- `pay` waits up to 90 s for its transaction to reach a block; if it has not,
+- `pay` waits up to 90 s (40 s on Vercel) for its transaction to reach a block; if it has not,
   it says so (`confirmed: false`) and the model is told not to pay again.
 - Requests and history are read from the newest transactions of the agent's
   and the wallet's addresses (150 per address by default).

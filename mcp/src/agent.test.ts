@@ -133,6 +133,16 @@ describe("wallet choice", () => {
     expect("deployment" in s && s.deployment.address).toBe((deploymentFromId(ID, "preprod", 0, SETTINGS) as { address: string }).address);
   });
 
+  it("then AGENT_WALLET_ID (a host that cannot save the choice)", () => {
+    const other = `${"bb".repeat(32)}#1`;
+    const s = selectWallet({ ...base, envDeployment: undefined, envId: ` ${other} `, choice: { network: "preprod", id: ID } });
+    expect(s).toMatchObject({ source: "env", id: other });
+    expect(selectWallet({ ...base, envDeployment: undefined, envId: "nope", choice: null })).toMatchObject({
+      source: "env",
+      problem: expect.stringMatching(/^AGENT_WALLET_ID: .*not an Agent Wallet id/),
+    });
+  });
+
   it("explains when there is none, or it cannot be used", () => {
     expect(selectWallet({ ...base, envDeployment: undefined, choice: null })).toEqual({
       source: "none",
@@ -152,7 +162,7 @@ describe("wallet choice", () => {
 });
 
 describe("loadConfig with nothing configured", () => {
-  const KEYS = ["AGENT_MNEMONIC", "AGENT_WALLET_DEPLOYMENT", "CARDANO_NETWORK", "INDEXER_URL", "BLOCKFROST_PROJECT_ID", "DEMETER_API_KEY"];
+  const KEYS = ["AGENT_MNEMONIC", "AGENT_WALLET_DEPLOYMENT", "AGENT_WALLET_ID", "MCP_AUTH_TOKEN", "CARDANO_NETWORK", "INDEXER_URL", "BLOCKFROST_PROJECT_ID", "DEMETER_API_KEY"];
   let saved: Record<string, string | undefined>;
   beforeEach(() => {
     saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -177,6 +187,20 @@ describe("loadConfig with nothing configured", () => {
     expect(r.config.wallet).toEqual({ source: "none", problem: NO_WALLET_SELECTED });
     expect(r.config.secrets).toContain(WORDS_A.join(" "));
     expect(JSON.stringify(r.config.key)).not.toContain("abandon");
+  });
+
+  it("on a serverless host, never generates a key (it would be lost)", () => {
+    const home = tempDir();
+    const paths = { ...mcpPaths(home), rootEnv: join(home, "no-root.env") };
+    const r = loadConfig({ paths, generate: () => WORDS_A, serverless: true });
+    expect(r).toEqual({ ok: false, problems: [expect.stringMatching(/AGENT_MNEMONIC/)] });
+    expect(() => statSync(paths.keyFile)).toThrow();
+    process.env.AGENT_MNEMONIC = WORDS_A.join(" ");
+    process.env.MCP_AUTH_TOKEN = "t".repeat(64);
+    const ok = loadConfig({ paths, serverless: true });
+    expect(ok.ok && ok.config.serverless).toBe(true);
+    expect(ok.ok && ok.config.key.source).toBe("env");
+    expect(ok.ok && ok.config.secrets).toContain("t".repeat(64));
   });
 
   it("takes the network of the saved choice when none is set", () => {

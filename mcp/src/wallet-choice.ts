@@ -15,7 +15,9 @@ import { parseDeployment } from "./deployment.js";
 //
 //   1. AGENT_WALLET_DEPLOYMENT (process environment, then mcp/.env.local):
 //      the full deployment JSON, an override;
-//   2. mcp/.agent-wallet.json ({ network, id }; gitignored): the wallet chosen
+//   2. AGENT_WALLET_ID (same places): the wallet's id, for hosts without a
+//      writable disk (a serverless deploy), where use_wallet cannot save;
+//   3. mcp/.agent-wallet.json ({ network, id }; gitignored): the wallet chosen
 //      by its id (`just use-wallet <id>` or the `use_wallet` tool). The
 //      deployment is derived from the id and the protocol Settings bundled in
 //      the SDK (`knownSettings`).
@@ -84,6 +86,7 @@ export function deploymentFromId(
 /** The wallet in use, by the precedence above. Pure (given the inputs). */
 export function selectWallet(input: {
   envDeployment: string | undefined;
+  envId?: string | undefined;
   choice: WalletChoice | null | Error;
   network: string;
   networkId: 0 | 1;
@@ -92,6 +95,12 @@ export function selectWallet(input: {
   if ((input.envDeployment ?? "").trim() !== "") {
     const d = parseDeployment(input.envDeployment);
     if (typeof d === "string") return { source: "env", problem: d };
+    return { source: "env", id: formatWalletId(d.seed), deployment: d };
+  }
+  const envId = (input.envId ?? "").trim();
+  if (envId !== "") {
+    const d = deploymentFromId(envId, input.network, input.networkId, input.settings);
+    if (typeof d === "string") return { source: "env", problem: `AGENT_WALLET_ID: ${d}` };
     return { source: "env", id: formatWalletId(d.seed), deployment: d };
   }
   const choice = input.choice;

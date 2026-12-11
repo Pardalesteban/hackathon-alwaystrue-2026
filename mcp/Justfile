@@ -38,5 +38,34 @@ use-wallet id: build
 dev: build
     node dist/index.js
 
+# Serve the agent over HTTP, for AI clients on other machines. host 0.0.0.0
+# serves the local network (default: this machine only). The access token is
+# MCP_AUTH_TOKEN, else mcp/.http-token (generated on first start).
+agent-http host="127.0.0.1" port="8787": build
+    @HOST='{{host}}' PORT='{{port}}' node dist/http-main.js
+
+# Print the command that registers this HTTP server in Claude Code (it
+# contains the access token: do not share it). url: where clients reach it.
+http-command url="http://127.0.0.1:8787/mcp":
+    #!/usr/bin/env sh
+    token="${MCP_AUTH_TOKEN:-}"
+    if [ -z "$token" ] && [ -f .http-token ]; then token=$(cat .http-token); fi
+    if [ -z "$token" ]; then echo "No access token yet: start the server once (just agent-http)."; exit 1; fi
+    echo "claude mcp add -s user --transport http agent-wallet '{{url}}' --header \"Authorization: Bearer $token\""
+
+# Assemble mcp/.deploy: the server with the SDK (blueprint and Settings
+# inside), ready for Docker or Vercel. Needs `just build` at the root first.
+deploy-bundle: build
+    @node scripts/make-deploy.mjs
+
+# Build the Docker image agent-wallet-mcp (see README.md, "Over HTTP").
+docker-build: deploy-bundle
+    docker build -t agent-wallet-mcp .deploy
+
+# Deploy to Vercel (asks to log in and to link a project the first time). Set
+# the environment in the Vercel project first (see README.md, "Over HTTP").
+vercel-deploy: deploy-bundle
+    cd .deploy && npx --yes vercel@latest deploy --prod
+
 clean:
-    @rm -rf node_modules dist
+    @rm -rf node_modules dist .deploy
