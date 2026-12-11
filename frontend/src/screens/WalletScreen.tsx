@@ -16,6 +16,8 @@ import { Voucher } from "../components/Voucher";
 import type { MessageKey } from "../i18n";
 import { formatAda, formatDate, formatDateTime, formatDuration, shortAddress, shortHash } from "../lib/format";
 import { addressUrl } from "../lib/links";
+import { routeHash } from "../lib/route";
+import { formatOutRef } from "../lib/walletId";
 import {
   checkAgentField,
   formToPolicy,
@@ -322,6 +324,19 @@ function PanelTab({
             <div className="balance-addr-row">
               <CopyChip text={data.deployment!.address} display={shortAddress(data.deployment!.address)} title={t("panel.copyAddress")} />
             </div>
+            {(() => {
+              // The wallet id (its seed UTxO) opens it from any browser: in
+              // "Open", with `just use-wallet <id>`, or as a link.
+              const walletId = formatOutRef(data.deployment!.seed);
+              const link = `${window.location.origin}${window.location.pathname}${routeHash({ name: "wallet", id: walletId, tab: "panel" })}`;
+              return (
+                <div className="balance-id-row">
+                  <span className="balance-id-label">{t("panel.walletId")}</span>
+                  <CopyChip text={walletId} display={shortHash(walletId, 8, 6)} title={t("panel.copyWalletId")} />
+                  <CopyChip text={link} display={t("panel.copyLink")} title={t("panel.copyLinkTitle")} />
+                </div>
+              );
+            })()}
             <div className="balance-actions">
               <button type="button" className="btn btn-on-dark-primary" onClick={() => setFunds("deposit")} disabled={busy}>
                 <ArrowDown />

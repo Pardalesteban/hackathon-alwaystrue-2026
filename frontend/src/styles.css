@@ -768,6 +768,24 @@ button {
   color: rgba(255, 255, 255, 0.78);
 }
 
+.balance-id-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -14px 0 24px;
+  position: relative;
+  z-index: 1;
+}
+
+.balance-id-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.7;
+}
+
 .balance-addr-row {
   display: flex;
   flex-wrap: wrap;
