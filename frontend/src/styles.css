@@ -1602,6 +1602,13 @@ button {
 
 .policy-lists-grid > .card {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.policy-lists-grid > .card > .addr-list {
+  flex: 1;
+  align-content: start;
 }
 
 .add-addr-form > * {
@@ -3861,7 +3868,8 @@ body.is-disconnected .desktop-nav,
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 22px;
   margin-top: 22px;
-  align-items: start;
+  /* Both lists as tall as the taller one; the add form stays at the bottom. */
+  align-items: stretch;
 }
 
 .addr-empty-mini {
