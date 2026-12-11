@@ -10,8 +10,10 @@ node_modules/
 
 # Environment
 .env.local
-# The off-chain secrets file (OWNER_MNEMONIC / AGENT_MNEMONIC). The root .env
-# is the shared connection seam and is committed.
+# The root .env is the shared connection seam: each machine keeps its own (a
+# local devnet writes its URLs there); .env.example is the committed template.
+/.env
+# The off-chain secrets file (OWNER_MNEMONIC / AGENT_MNEMONIC).
 off-chain/.env
 # Local devnet deployments (a devnet restarts from a new genesis).
 off-chain/deployments/devnet.json
