@@ -11,7 +11,7 @@ import { ArrowDown, ArrowUp, Info, Layers, PauseCircle, Refresh } from "../compo
 import { SettingsNotice, WarnBanner } from "../components/Notices";
 import { PolicyFields } from "../components/PolicyFields";
 import { BottomNav, networkName, type Tab, TopBar } from "../components/TopBar";
-import { Ada, CopyChip, ErrorCard, Loading, Stamp, type StampKind, TxLink } from "../components/ui";
+import { Ada, CopyButton, CopyChip, ErrorCard, Loading, Stamp, type StampKind, TxLink } from "../components/ui";
 import { Voucher } from "../components/Voucher";
 import type { MessageKey } from "../i18n";
 import { formatAda, formatDate, formatDateTime, formatDuration, shortAddress, shortHash } from "../lib/format";
@@ -754,6 +754,10 @@ function PolicyTab({ data, ws }: { data: WalletData; ws: WalletState }) {
   const [form, setForm] = useState<PolicyForm>(initial);
   const [errors, setErrors] = useState<PolicyErrors>({});
   const [message, setMessage] = useState<MessageKey | null>(null);
+  // The known agent address is shown shortened, with copy / modify; the input
+  // appears only to change it (or when the app does not know the address).
+  const [editingAgent, setEditingAgent] = useState(false);
+  const showAgentInput = editingAgent || !knownAgent;
   const dirty = data.isOwner && isPolicyFormDirty(form, initial);
   const agentField = checkAgentField(form.agent, {
     networkId,
@@ -806,6 +810,27 @@ function PolicyTab({ data, ws }: { data: WalletData; ws: WalletState }) {
           <h3>{t("policy.agentTitle")}</h3>
         </div>
         <p className="list-desc">{t("policy.agentText")}</p>
+        {!showAgentInput ? (
+          <div className="field">
+            <span className="field-label-text">{t("policy.agentLabel")}</span>
+            <div className="addr-row agent-row">
+              <div className="addr-row-info">
+                <div className="addr-row-code" title={knownAgent}>
+                  {shortAddress(knownAgent, 16, 8)}
+                </div>
+              </div>
+              <div className="agent-row-actions">
+                <CopyButton text={knownAgent} />
+                {data.isOwner ? (
+                  <button type="button" className="btn-ghost-sm" onClick={() => setEditingAgent(true)}>
+                    {t("policy.agentModify")}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <span className="field-hint">{t("policy.agentKey", { keyHash: ws.agent })}</span>
+          </div>
+        ) : (
         <div className="field">
           <label htmlFor="pf-agent">{t("policy.agentLabel")}</label>
           <input
@@ -829,7 +854,22 @@ function PolicyTab({ data, ws }: { data: WalletData; ws: WalletState }) {
           ) : (
             <span className="field-hint">{t("policy.agentKey", { keyHash: ws.agent })}</span>
           )}
+          {knownAgent ? (
+            <div>
+              <button
+                type="button"
+                className="btn-ghost-sm"
+                onClick={() => {
+                  setForm({ ...form, agent: initial.agent });
+                  setEditingAgent(false);
+                }}
+              >
+                {t("policy.agentCancelEdit")}
+              </button>
+            </div>
+          ) : null}
         </div>
+        )}
       </article>
       <div className={`policy-save-bar${dirty ? " is-dirty" : ""}`}>
         <div className="policy-save-note">
@@ -854,6 +894,7 @@ function PolicyTab({ data, ws }: { data: WalletData; ws: WalletState }) {
                 setForm(initial);
                 setErrors({});
                 setMessage(null);
+                setEditingAgent(false);
               }}
               disabled={busy}
             >
