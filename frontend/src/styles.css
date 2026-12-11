@@ -4156,6 +4156,26 @@ body.is-disconnected .desktop-nav,
   border: 1px solid #1E325C;
 }
 
+/* The connect-your-AI command under the id: same column and type size. */
+.created-connect {
+  margin: 0 28px 22px 32px;
+}
+
+.created-connect .cli-box {
+  border-radius: 16px;
+  padding: 18px 20px;
+}
+
+.created-connect .cli-cmd {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.created-connect .cli-note,
+.created-connect .field-hint {
+  font-size: 12.5px;
+}
+
 .created-seed-box.visible {
   display: block;
   animation: fadeUp 0.22s ease;
@@ -4614,7 +4634,8 @@ body.is-disconnected .desktop-nav,
   .summary-sections {
     padding: 18px 18px 20px 22px;
   }
-  .created-seed-box {
+  .created-seed-box,
+  .created-connect {
     margin: 0 18px 18px 22px;
   }
   .summary-kv {

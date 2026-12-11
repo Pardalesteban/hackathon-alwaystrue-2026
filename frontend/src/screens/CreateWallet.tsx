@@ -363,7 +363,7 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
             </div>
           ) : null}
           {created ? (
-            <div style={{ marginTop: 16 }}>
+            <div className="created-connect">
               {generated ? (
                 <Cli
                   title={t("create.connectTitle")}
