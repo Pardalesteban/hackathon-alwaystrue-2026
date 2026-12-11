@@ -27,7 +27,7 @@ const mcpServersJson = `{
 }`;
 
 const SNIPPETS: Record<Client, { file?: string; commands: string[] }> = {
-  claudeCode: { commands: ['claude mcp add agent-wallet -- node "$PWD/mcp/dist/index.js"'] },
+  claudeCode: { commands: ['claude mcp add -s user agent-wallet -- node "$PWD/mcp/dist/index.js"'] },
   claudeDesktop: {
     file: "~/Library/Application Support/Claude/claude_desktop_config.json",
     commands: [mcpServersJson],
@@ -38,7 +38,7 @@ const SNIPPETS: Record<Client, { file?: string; commands: string[] }> = {
   },
   cursor: { file: "~/.cursor/mcp.json", commands: [mcpServersJson] },
   vscode: {
-    file: ".vscode/mcp.json",
+    file: "MCP: Open User Configuration (mcp.json)",
     commands: [
       `{
   "servers": {

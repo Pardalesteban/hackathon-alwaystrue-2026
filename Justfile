@@ -128,12 +128,15 @@ mcp-register words id="":
     address=$(AGENT_MNEMONIC="$words" node mcp/dist/cli.js agent 2>&1 | mask | grep -E '^Dirección:' || true)
     echo "Agente: ${address#Dirección: }"
     if command -v claude >/dev/null 2>&1; then
-      if claude mcp get agent-wallet >/dev/null 2>&1; then
-        echo "Reemplazando el registro anterior de agent-wallet en Claude Code."
-        claude mcp remove agent-wallet 2>&1 | mask || true
-      fi
-      claude mcp add agent-wallet -e AGENT_MNEMONIC="$words" -- node "$server" 2>&1 | mask
-      echo "Listo: el MCP agent-wallet quedó registrado en Claude Code con la clave de tu agente."
+      # Replace any earlier registration (in any scope), then register it for
+      # the user: available in every Claude Code session, in any folder.
+      for scope in local project user; do
+        if claude mcp remove agent-wallet -s "$scope" >/dev/null 2>&1; then
+          echo "Reemplazando el registro anterior de agent-wallet ($scope) en Claude Code."
+        fi
+      done
+      claude mcp add -s user agent-wallet -e AGENT_MNEMONIC="$words" -- node "$server" 2>&1 | mask
+      echo "Listo: el MCP agent-wallet quedó registrado en Claude Code (en todas tus sesiones) con la clave de tu agente."
     else
       echo "No encontré el CLI 'claude'. Para otro cliente MCP, agregá esto a su configuración"
       echo "(reemplazá •••••• por las 24 palabras del comando que copiaste):"

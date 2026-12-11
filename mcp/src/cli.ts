@@ -89,7 +89,7 @@ async function agent(config: McpConfig): Promise<void> {
   console.log("o en una wallet existente, Política → Agente.");
   console.log("");
   console.log("Registrá el MCP en Claude Code (una sola vez):");
-  console.log(`  claude mcp add agent-wallet -- node ${resolve(PACKAGE_DIR, "dist", "index.js")}`);
+  console.log(`  claude mcp add -s user agent-wallet -- node ${resolve(PACKAGE_DIR, "dist", "index.js")}`);
 }
 
 async function useWalletCommand(config: McpConfig, id: string): Promise<boolean> {
