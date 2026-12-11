@@ -31,6 +31,39 @@ export interface AgentWalletPort {
   history(limit: number): Promise<HistoryEntry[]>;
 }
 
+/** An Agent Wallet looked up on chain by id (see `AgentPort.checkWallet`). */
+export type WalletCheck =
+  | { status: "underivable"; problem: string }
+  | { status: "notFound"; address: string }
+  | { status: "found"; address: string; agentKeyHash: string; lovelace: bigint; paused: boolean };
+
+/** The wallet in use, as `AgentPort.walletSelection` reports it. */
+export type SelectionView =
+  | { source: "env" | "file"; id: string; deployment: { address: string } }
+  | { source: "env" | "file" | "none"; problem: string };
+
+/** The agent itself (its key and which wallet it uses), with or without a wallet. */
+export interface AgentPort {
+  readonly network: string;
+  agentAddress(): Promise<string>;
+  agentKeyHash(): Promise<string>;
+  /** Lovelace held by the agent's own address (for its fees). */
+  agentBalance(): Promise<bigint>;
+  walletSelection(): SelectionView;
+  /** Derive the wallet with this id and read it from the chain. */
+  checkWallet(id: string): Promise<WalletCheck>;
+  /** Persist the choice (mcp/.agent-wallet.json) and use it from now on. */
+  selectWallet(id: string): Promise<void>;
+}
+
+/** Whether a wallet looked up by id can be used by this agent. Pure. */
+export type WalletVerdict = "ok" | "underivable" | "notFound" | "otherAgent";
+
+export function walletVerdict(check: WalletCheck, agentKeyHash: string): WalletVerdict {
+  if (check.status !== "found") return check.status;
+  return check.agentKeyHash === agentKeyHash ? "ok" : "otherAgent";
+}
+
 /** What a handler returns: the JSON the model reads, and whether it is an error. */
 export type ToolOutput = { result: Record<string, unknown>; isError?: boolean };
 
@@ -114,6 +147,16 @@ export const TOOL_DESCRIPTIONS = {
     "Lists your payment requests that needed your owner's approval, read from the chain, " +
     "each with its status: `pending` (waiting for the owner), `approved` (the owner paid it) " +
     "or `rejected` (the owner declined it).",
+  get_agent_address:
+    "Your own agent address on Cardano (its key is held by this server, never shown) and how " +
+    "much ADA it holds for transaction fees, and which Agent Wallet you use, if any. Your owner " +
+    "makes you the agent of an Agent Wallet by setting this address as its agent in the web app; " +
+    "then select that wallet with use_wallet.",
+  use_wallet:
+    "Selects the Agent Wallet you pay from, by its id (`<tx hash>#<index>`, the id your owner " +
+    "sees in the Agent Wallet web app). It is checked on the chain first: the wallet must exist " +
+    "and your agent address must be its agent; otherwise nothing changes and the reason is " +
+    "returned. The choice is remembered.",
   get_history:
     "Lists the Agent Wallet's recent transactions read from the chain: your payments with " +
     "their reason, payments the owner approved for you, deposits and withdrawals, each with " +
@@ -144,6 +187,15 @@ export const PAY_INPUT = {
     .describe(
       "Why you are paying: an invoice or order number and what it is for. Public on-chain.",
     ),
+};
+
+export const USE_WALLET_INPUT = {
+  id: z
+    .string()
+    .trim()
+    .min(66)
+    .max(72)
+    .describe("The Agent Wallet id: its seed UTxO, `<64 hex tx hash>#<index>`."),
 };
 
 export const LIST_PENDING_INPUT = {
@@ -343,6 +395,102 @@ export async function getHistory(
       })),
     },
   };
+}
+
+export async function getAgentAddress(agent: AgentPort): Promise<ToolOutput> {
+  const address = await agent.agentAddress();
+  let balance: bigint | null = null;
+  let balanceError: string | null = null;
+  try {
+    balance = await agent.agentBalance();
+  } catch (error) {
+    balanceError = error instanceof Error ? error.message : String(error);
+  }
+  const selection = agent.walletSelection();
+  const selected = "deployment" in selection;
+  const low = balance !== null && balance < LOW_AGENT_BALANCE;
+  return {
+    result: {
+      network: agent.network,
+      agent_address: address,
+      agent_fee_balance: balance === null ? null : amount(balance),
+      agent_fee_balance_low: balance === null ? null : low,
+      ...(balanceError ? { balance_error: balanceError } : {}),
+      wallet_selected: selected,
+      wallet: selected
+        ? { id: selection.id, address: selection.deployment.address, source: selection.source }
+        : null,
+      message: [
+        selected
+          ? `You use the Agent Wallet ${selection.id}.`
+          : selection.source === "none"
+            ? `No Agent Wallet is selected. Your owner must set ${address} as the agent of their ` +
+              "Agent Wallet in the web app (Política → Agente), then give you its id for use_wallet."
+            : selection.problem,
+        balance === null
+          ? "Your fee balance could not be read."
+          : low
+            ? `Your address holds ${lovelaceToAda(balance)} ADA for fees, which may not be ` +
+              `enough: ask your owner to send ADA to ${address}.`
+            : "",
+      ]
+        .filter((m) => m !== "")
+        .join(" "),
+    },
+  };
+}
+
+export async function useWallet(agent: AgentPort, input: { id: string }): Promise<ToolOutput> {
+  const current = agent.walletSelection();
+  if (current.source === "env") {
+    return {
+      result: {
+        status: "not_changed",
+        message:
+          "AGENT_WALLET_DEPLOYMENT is set in this server's configuration and takes precedence: " +
+          "remove it (mcp/.env.local or the MCP client's env) to choose a wallet by id.",
+      },
+      isError: true,
+    };
+  }
+  const [check, keyHash, address] = await Promise.all([
+    agent.checkWallet(input.id),
+    agent.agentKeyHash(),
+    agent.agentAddress(),
+  ]);
+  const verdict = walletVerdict(check, keyHash);
+  const refuse = (message: string) => ({
+    result: { status: "not_changed", id: input.id, reason: verdict, message },
+    isError: true,
+  });
+  switch (verdict) {
+    case "underivable":
+      return refuse((check as { problem: string }).problem);
+    case "notFound":
+      return refuse(
+        `No open Agent Wallet with id ${input.id} on ${agent.network} (address ` +
+          `${(check as { address: string }).address}). Check the id with your owner.`,
+      );
+    case "otherAgent":
+      return refuse(
+        "This wallet's agent is another key: your owner must set your address " +
+          `${address} as its agent in the web app (Política → Agente), then try again.`,
+      );
+    case "ok": {
+      await agent.selectWallet(input.id);
+      const found = check as Extract<WalletCheck, { status: "found" }>;
+      return {
+        result: {
+          status: "selected",
+          id: input.id,
+          wallet_address: found.address,
+          wallet_balance: amount(found.lovelace),
+          wallet_paused: found.paused,
+          message: `You now pay from the Agent Wallet ${input.id}. Read its rules with get_policy.`,
+        },
+      };
+    }
+  }
 }
 
 /** An error as the model sees it: short, and with every secret removed. */

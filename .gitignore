@@ -20,6 +20,9 @@ off-chain/deployments/devnet.json
 # The MCP server's secrets (AGENT_MNEMONIC, provider keys). mcp/dist and
 # mcp/node_modules are covered by the dist/ and node_modules/ rules above.
 mcp/.env.local
+# The MCP server's own agent key (mnemonic words) and its chosen Agent Wallet.
+mcp/.agent-key
+mcp/.agent-wallet.json
 
 # IDE
 .idea/

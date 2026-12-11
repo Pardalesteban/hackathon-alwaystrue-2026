@@ -25,6 +25,11 @@ export type PolicyForm = {
   windowHours: string;
   /** `datetime-local` value. */
   agentValidUntil: string;
+  /**
+   * The agent's address (policy editor only): blank keeps the current agent;
+   * another key's address replaces it.
+   */
+  agent?: string;
 };
 
 /** True when the form differs from `saved` (e.g. the policy on chain). Pure. */
@@ -37,6 +42,7 @@ export function isPolicyFormDirty(form: PolicyForm, saved: PolicyForm): boolean 
       f.maxPerWindowAda.trim(),
       f.windowHours.trim(),
       f.agentValidUntil.trim(),
+      (f.agent ?? "").trim(),
     ]);
   return norm(form) !== norm(saved);
 }
@@ -102,6 +108,36 @@ export function parseAgentAddress(
   }
 }
 
+/** What the policy editor's agent field asks for. */
+export type AgentFieldResult =
+  | { ok: true; change: false; address?: string }
+  | { ok: true; change: true; address: string; keyHash: string; ownKey: boolean }
+  | { ok: false; code: AddressError };
+
+/**
+ * The agent field of the policy editor against the datum's `currentAgent`:
+ * blank keeps it; an address of the same key keeps it (and gives its address);
+ * another key's address replaces it. `ownKey`: it is the owner's own key
+ * (allowed, but the agent should have its own). Pure.
+ */
+export function checkAgentField(
+  input: string | undefined,
+  options: { networkId: number; currentAgent: string; ownerKeyHash?: string },
+): AgentFieldResult {
+  const a = (input ?? "").trim();
+  if (a === "") return { ok: true, change: false };
+  const parsed = parseAgentAddress(a, options.networkId);
+  if (!parsed.ok) return parsed;
+  if (parsed.keyHash === options.currentAgent) return { ok: true, change: false, address: parsed.address };
+  return {
+    ok: true,
+    change: true,
+    address: parsed.address,
+    keyHash: parsed.keyHash,
+    ownKey: parsed.keyHash === options.ownerKeyHash,
+  };
+}
+
 function checkList(list: string[], networkId: number) {
   if (list.length > MAX_LIST_LEN) return { index: -1, code: "tooMany" as const };
   const seen = new Set<string>();
@@ -164,9 +200,10 @@ export function formToPolicy(
   };
 }
 
-/** A form showing an existing policy. */
-export function policyToForm(policy: FormPolicy): PolicyForm {
+/** A form showing an existing policy (and the agent's address, when known). */
+export function policyToForm(policy: FormPolicy, agentAddress?: string): PolicyForm {
   return {
+    ...(agentAddress !== undefined ? { agent: agentAddress } : {}),
     whitelist: [...policy.whitelist],
     blacklist: [...policy.blacklist],
     maxPerTxAda: adaInputValue(policy.maxPerTx),

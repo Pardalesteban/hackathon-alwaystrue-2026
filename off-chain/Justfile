@@ -62,6 +62,11 @@ mcp-env: _install _bundle
 frontend-env: _install _bundle
     @npx tsx src/cli.ts frontend-env
 
+# Check that the chain provider configured in the project's ../.env answers
+# (reads the latest block). Needs no key of yours; never prints the provider key.
+provider-check: _install
+    @npx tsx src/cli.ts provider-check ../.env
+
 # Launch the Settings instance (pause_protocol = false), owned by the owner's
 # key: the global kill switch for agents. <delay> is the minimum ms between
 # proposing a change and applying it.

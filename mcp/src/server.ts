@@ -1,7 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import {
+  type AgentPort,
   type AgentWalletPort,
+  getAgentAddress,
   errorOutput,
   getBalance,
   getHistory,
@@ -13,26 +15,31 @@ import {
   pay,
   TOOL_DESCRIPTIONS,
   type ToolOutput,
+  USE_WALLET_INPUT,
+  useWallet,
 } from "./tools.js";
 
 export const SERVER_NAME = "agent-wallet";
 export const SERVER_VERSION = "0.1.0";
 
 /**
- * The MCP server. `getPort` opens the Agent Wallet on first use (and throws
- * with the configuration problem when it cannot); `secrets` are scrubbed from
- * every error the model sees.
+ * The MCP server. `getPort` opens the selected Agent Wallet on first use (and
+ * throws why when it cannot, e.g. no wallet is selected); `getAgent` gives the
+ * agent itself (its address, the wallet choice), for get_agent_address and
+ * use_wallet, registered only when given. `secrets` are scrubbed from every
+ * error the model sees.
  */
 export function createServer(
   getPort: () => Promise<AgentWalletPort>,
   secrets: readonly string[] = [],
+  getAgent?: () => Promise<AgentPort>,
 ): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
 
-  const run = async (handler: (port: AgentWalletPort) => Promise<ToolOutput>) => {
+  const reply = async (produce: () => Promise<ToolOutput>) => {
     let output: ToolOutput;
     try {
-      output = await handler(await getPort());
+      output = await produce();
     } catch (error) {
       output = errorOutput(error, secrets);
     }
@@ -41,6 +48,30 @@ export function createServer(
       ...(output.isError ? { isError: true } : {}),
     };
   };
+  const run = (handler: (port: AgentWalletPort) => Promise<ToolOutput>) =>
+    reply(async () => handler(await getPort()));
+
+  if (getAgent) {
+    server.registerTool(
+      "get_agent_address",
+      {
+        title: "Agent address",
+        description: TOOL_DESCRIPTIONS.get_agent_address,
+        annotations: { readOnlyHint: true, openWorldHint: true },
+      },
+      () => reply(async () => getAgentAddress(await getAgent())),
+    );
+    server.registerTool(
+      "use_wallet",
+      {
+        title: "Select the Agent Wallet",
+        description: TOOL_DESCRIPTIONS.use_wallet,
+        inputSchema: USE_WALLET_INPUT,
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      },
+      (args) => reply(async () => useWallet(await getAgent(), args)),
+    );
+  }
 
   server.registerTool(
     "get_policy",

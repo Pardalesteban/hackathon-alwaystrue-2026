@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+
+import { parse as parseDotenv } from "dotenv";
 
 import { type BuiltTx, MeshWallet } from "@meshsdk/core";
 
@@ -6,15 +8,19 @@ import {
   AgentWallet,
   createWallet,
   lovelaceToAda,
+  parseWalletId,
   paymentKeyHash,
   type WalletPolicy,
   type WalletState,
   walletDeployment,
 } from "./agent-wallet.js";
 import { hasBundledBlueprint } from "./blueprint.js";
+import { isPublicNetwork, selectProvider } from "./providers.js";
 import {
   type AgentWalletEnv,
+  checkProvider,
   connect,
+  createProvider,
   deploymentPath,
   loadDeployment,
   loadEnv,
@@ -25,7 +31,7 @@ import {
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { launchSettings, settingsRefFor } from "./settings.js";
+import { decodeSettings, findSettingsUtxo, launchSettings, settingsRefFor } from "./settings.js";
 
 // Command-line entry point for `just dev` / `npm start` and the Settings and
 // Agent Wallet recipes in ./Justfile. The owner's commands sign with
@@ -50,6 +56,7 @@ import { launchSettings, settingsRefFor } from "./settings.js";
 //   npx tsx src/cli.ts addresses
 //   npx tsx src/cli.ts mcp-env                          (config lines for ../mcp)
 //   npx tsx src/cli.ts frontend-env                     (config lines for ../frontend)
+//   npx tsx src/cli.ts provider-check [../.env]         (does the provider answer?)
 //
 // Exit status: 0 when the command did what it says, including a payment that
 // was rejected by the policy or is waiting for the owner; 1 on an error.
@@ -195,7 +202,17 @@ async function printStatus(): Promise<void> {
     console.log("No Settings instance yet: just settings-init");
     return;
   }
-  if (!env.ownerMnemonic && !env.agentMnemonic) return;
+  if (!env.ownerMnemonic && !env.agentMnemonic) {
+    // Read-only, no key needed: the kill switch, from the chain.
+    const provider = createProvider(env.provider);
+    const ref = settingsRefFor(deployment.settings, env.networkId);
+    const utxo = await findSettingsUtxo(provider, ref);
+    console.log(
+      `Settings:   ${utxo?.output.plutusData ? `pause_protocol = ${decodeSettings(utxo.output.plutusData).state.paused}` : "not found on chain"}`,
+    );
+    console.log("No owner or agent key: owner and admin commands need OWNER_MNEMONIC (.env.local).");
+    return;
+  }
   const { settings, agentWallet } = await open(env, env.ownerMnemonic ? "owner" : "agent");
   const state = await settings!.read();
   console.log(`Settings:   pause_protocol = ${state.paused}`);
@@ -311,14 +328,13 @@ async function walletCreate(policyPath: string, lovelace: bigint): Promise<void>
  * agent address is recorded too (its intents are read from there).
  */
 async function walletImport(id: string): Promise<void> {
-  const m = /^([0-9a-fA-F]{64})[#.:](\d{1,5})$/.exec(id.trim());
-  if (!m) throw new Error("usage: wallet-import <tx hash>#<index> (the Agent Wallet id)");
+  const seed = parseWalletId(id);
+  if (!seed) throw new Error("usage: wallet-import <tx hash>#<index> (the Agent Wallet id)");
   const env = requireEnv();
   const deployment = loadDeployment(env.deploymentName);
   if (!deployment.settings) {
     throw new Error(`No Settings instance in ${deploymentPath(env.deploymentName)}.`);
   }
-  const seed = { txHash: m[1]!.toLowerCase(), outputIndex: Number(m[2]) };
   const wallet = walletDeployment(seed, settingsRefFor(deployment.settings, env.networkId), env.networkId);
   const role = env.agentMnemonic ? "agent" : "owner";
   const conn = await connect(env, role);
@@ -525,6 +541,31 @@ function frontendEnv(): void {
   }
 }
 
+/**
+ * Check the provider configured in one dotenv file only (default: the
+ * project's ../.env, as `just setup` writes it): reads the latest block.
+ * Prints which provider answered, never its key.
+ */
+async function providerCheck(file = "../.env"): Promise<void> {
+  if (!existsSync(file)) throw new Error(`${file} does not exist (run \`just setup\` from the project root).`);
+  const vars = parseDotenv(readFileSync(file));
+  const network = (vars.CARDANO_NETWORK ?? "").trim() || "preview";
+  if (!isPublicNetwork(network)) throw new Error(`CARDANO_NETWORK=${network} is not preview, preprod or mainnet.`);
+  const provider = selectProvider(network, vars);
+  const name = { yaci: "local devnet", blockfrost: "Blockfrost", demeter: "Demeter", koios: "Koios" }[provider.kind];
+  const keys = [vars.BLOCKFROST_PROJECT_ID, vars.DEMETER_API_KEY, vars.KOIOS_API_KEY]
+    .map((k) => (k ?? "").trim())
+    .filter((k) => k.length >= 6);
+  try {
+    const time = await checkProvider(provider);
+    console.log(`OK: ${name} (${network}) answers; latest block at ${new Date(time).toISOString()}.`);
+  } catch (error) {
+    let text = error instanceof Error ? error.message : String(error);
+    for (const k of keys) text = text.split(k).join("[redacted]");
+    throw new Error(`${name} (${network}) did not answer: ${text.slice(0, 300)}`);
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
@@ -580,6 +621,8 @@ async function main(): Promise<void> {
       return mcpEnv();
     case "frontend-env":
       return frontendEnv();
+    case "provider-check":
+      return providerCheck(args[0]);
     case "wallet-update": {
       if (!args[0]) throw new Error("usage: wallet-update <policy.json>");
       const { agentAddress, ...changes } = parsePolicyFile(args[0]);
@@ -604,7 +647,7 @@ async function main(): Promise<void> {
           "protocol-unpause | wallet-create | wallet-import | wallet-state | wallet-deposit | wallet-pay | " +
           "wallet-pending | wallet-approve | wallet-reject | wallet-history | wallet-update | " +
           "wallet-pause | wallet-unpause | wallet-withdraw | keys | addresses | mcp-env | " +
-          "frontend-env",
+          "frontend-env | provider-check",
       );
   }
 }

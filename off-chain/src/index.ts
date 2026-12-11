@@ -10,3 +10,5 @@ export * from "./blueprint.js";
 export * from "./intents.js";
 export * from "./providers.js";
 export * from "./settings.js";
+export * from "./known-settings.js";
+export * from "./agent-key.js";

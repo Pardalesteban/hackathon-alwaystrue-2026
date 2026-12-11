@@ -5,9 +5,10 @@
 # SDK is built first when its dist is missing.
 # Part of hackathon-alwaystrue-2026
 
-# Build the SDK package when its dist is missing (a fresh checkout).
+# Build the SDK package when its dist is missing (a fresh checkout) or predates
+# the bundled protocol Settings (known-settings).
 _sdk:
-    @if [ ! -f ../off-chain/dist/index.js ] || [ ! -f ../off-chain/dist/node.js ]; then just -f ../off-chain/Justfile build; fi
+    @if [ ! -f ../off-chain/dist/index.js ] || [ ! -f ../off-chain/dist/node.js ] || [ ! -f ../off-chain/dist/known-settings.js ]; then just -f ../off-chain/Justfile build; fi
 
 # Install dependencies only when needed (node_modules missing, or package.json
 # changed since the last install).
@@ -22,8 +23,18 @@ build: _install
 test: _install
     @npm run --silent test
 
-# Run the server on stdio (what an MCP client does). Configure it first: see
-# README.md and .env.example.
+# The agent: creates its key on first use (mcp/.agent-key, never printed), then
+# prints its address, fee balance, the Agent Wallet in use and how to register
+# the server in Claude Code.
+agent: build
+    @node dist/cli.js agent
+
+# Choose the Agent Wallet by its id (<tx hash>#<index>, shown in the web app).
+# Checked on chain: it must exist and its agent must be this server's key.
+use-wallet id: build
+    @node dist/cli.js use-wallet '{{id}}'
+
+# Run the server on stdio (what an MCP client does). See README.md.
 dev: build
     node dist/index.js
 

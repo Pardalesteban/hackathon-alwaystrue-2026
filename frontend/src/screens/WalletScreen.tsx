@@ -1,4 +1,4 @@
-import type { IntentRecord, WalletState } from "agent-wallet-sdk";
+import type { IntentRecord, WalletPolicy, WalletState } from "agent-wallet-sdk";
 import { useMemo, useState } from "react";
 
 import { useI18n } from "../app/i18n";
@@ -16,7 +16,15 @@ import { Voucher } from "../components/Voucher";
 import type { MessageKey } from "../i18n";
 import { formatAda, formatDate, formatDateTime, formatDuration, shortAddress, shortHash } from "../lib/format";
 import { addressUrl } from "../lib/links";
-import { formToPolicy, isPolicyFormDirty, policyChanges, policyToForm, type PolicyErrors, type PolicyForm } from "../lib/policyForm";
+import {
+  checkAgentField,
+  formToPolicy,
+  isPolicyFormDirty,
+  policyChanges,
+  policyToForm,
+  type PolicyErrors,
+  type PolicyForm,
+} from "../lib/policyForm";
 import {
   type ActivityKind,
   activityItems,
@@ -211,7 +219,12 @@ function useWalletTx(data: WalletData) {
   const { run, busy } = useTx();
   const { refreshWallet } = useSession();
   const address = data.deployment?.address;
-  const send = (title: string, subtitle: string | undefined, build: () => Promise<BuiltTx>) =>
+  const send = (
+    title: string,
+    subtitle: string | undefined,
+    build: () => Promise<BuiltTx>,
+    confirmed?: () => void,
+  ) =>
     run({
       title,
       subtitle,
@@ -219,6 +232,7 @@ function useWalletTx(data: WalletData) {
       // Wait for the new state UTxO, unless the tx closed the wallet or does not touch it.
       waitAddress: (built) => (built.outputs.some((o) => o.label === "state") ? address : undefined),
       onConfirmed: () => {
+        confirmed?.();
         void data.reload();
         void refreshWallet();
       },
@@ -727,29 +741,51 @@ function ActivityTab({ data }: { data: WalletData }) {
 
 function PolicyTab({ data, ws }: { data: WalletData; ws: WalletState }) {
   const { t } = useI18n();
-  const { networkId } = useSession();
+  const { networkId, connection } = useSession();
   const { send, busy } = useWalletTx(data);
-  const initial = useMemo(() => policyToForm(ws), [ws]);
+  // The agent's address, when the app knows it and it is the datum's agent.
+  const knownAgent = useMemo(() => {
+    const a = data.agentAddress;
+    if (!a) return "";
+    const r = checkAgentField(a, { networkId, currentAgent: ws.agent });
+    return r.ok && !r.change ? a : "";
+  }, [data.agentAddress, networkId, ws.agent]);
+  const initial = useMemo(() => policyToForm(ws, knownAgent), [ws, knownAgent]);
   const [form, setForm] = useState<PolicyForm>(initial);
   const [errors, setErrors] = useState<PolicyErrors>({});
   const [message, setMessage] = useState<MessageKey | null>(null);
   const dirty = data.isOwner && isPolicyFormDirty(form, initial);
+  const agentField = checkAgentField(form.agent, {
+    networkId,
+    currentAgent: ws.agent,
+    ownerKeyHash: connection?.keyHash ?? undefined,
+  });
 
   const save = () => {
     const result = formToPolicy(form, { networkId, now: Date.now(), requireFuture: false });
-    if (!result.ok) {
-      setErrors(result.errors);
+    if (!result.ok || !agentField.ok) {
+      setErrors(result.ok ? {} : result.errors);
       setMessage("policy.fixErrors");
       return;
     }
     setErrors({});
-    const changes = policyChanges(ws, result.policy);
+    const changes: Partial<WalletPolicy> = policyChanges(ws, result.policy);
+    if (agentField.change) changes.agent = agentField.keyHash;
+    const newAddress = agentField.address;
+    const remember = newAddress && newAddress !== data.agentAddress ? newAddress : undefined;
     if (Object.keys(changes).length === 0) {
-      setMessage("policy.noChanges");
+      // Only the current agent's address was given: remember it, no tx needed.
+      if (remember) data.setAgentAddress(remember);
+      setMessage(remember ? null : "policy.noChanges");
       return;
     }
     setMessage(null);
-    send(t("policy.txTitle"), undefined, () => data.wallet!.updatePolicy(changes));
+    send(
+      t("policy.txTitle"),
+      undefined,
+      () => data.wallet!.updatePolicy(changes),
+      remember ? () => data.rememberAgentAddress(remember) : undefined,
+    );
   };
 
   return (
@@ -765,9 +801,36 @@ function PolicyTab({ data, ws }: { data: WalletData; ws: WalletState }) {
       <div style={{ display: "grid", gap: 22 }}>
         <PolicyFields form={form} onChange={setForm} errors={errors} networkId={networkId} readOnly={!data.isOwner} />
       </div>
-      <p className="field-hint" style={{ marginTop: 12 }}>
-        {t("policy.agentKey", { keyHash: ws.agent })}
-      </p>
+      <article className="card" style={{ marginTop: 22 }}>
+        <div className="list-head">
+          <h3>{t("policy.agentTitle")}</h3>
+        </div>
+        <p className="list-desc">{t("policy.agentText")}</p>
+        <div className="field">
+          <label htmlFor="pf-agent">{t("policy.agentLabel")}</label>
+          <input
+            id="pf-agent"
+            className="input mono"
+            value={form.agent ?? ""}
+            onChange={(e) => setForm({ ...form, agent: e.target.value })}
+            placeholder={t("create.agentPlaceholder", { prefix: networkId === 1 ? "addr1" : "addr_test1" })}
+            aria-invalid={!agentField.ok}
+            disabled={!data.isOwner}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          {!agentField.ok ? (
+            <span className="field-error visible">{t(`policyError.${agentField.code}` as MessageKey)}</span>
+          ) : agentField.change ? (
+            <>
+              <span className="field-hint">{t("policy.agentNewKey", { keyHash: agentField.keyHash })}</span>
+              {agentField.ownKey ? <span className="field-error visible">{t("create.ownKeyWarning")}</span> : null}
+            </>
+          ) : (
+            <span className="field-hint">{t("policy.agentKey", { keyHash: ws.agent })}</span>
+          )}
+        </div>
+      </article>
       <div className={`policy-save-bar${dirty ? " is-dirty" : ""}`}>
         <div className="policy-save-note">
           {dirty ? (

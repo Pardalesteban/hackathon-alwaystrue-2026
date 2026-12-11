@@ -6,6 +6,7 @@ import { toDateTimeLocal } from "./format";
 import {
   isPolicyFormDirty,
   checkAddress,
+  checkAgentField,
   emptyPolicyForm,
   formToPolicy,
   HOUR_MS,
@@ -139,5 +140,46 @@ describe("isPolicyFormDirty", () => {
     expect(isPolicyFormDirty({ ...saved, maxPerTxAda: "11" }, saved)).toBe(true);
     expect(isPolicyFormDirty({ ...saved, blacklist: ["addr_test1b"] }, saved)).toBe(true);
     expect(isPolicyFormDirty({ ...saved, whitelist: [] }, saved)).toBe(true);
+  });
+});
+
+describe("policy editor: agent field", () => {
+  const current = hash28("a1");
+  const base = { networkId: 0, currentAgent: current, ownerKeyHash: hash28("b2") };
+
+  it("blank keeps the current agent", () => {
+    expect(checkAgentField("  ", base)).toEqual({ ok: true, change: false });
+    expect(checkAgentField(undefined, base)).toEqual({ ok: true, change: false });
+  });
+
+  it("the current agent's address changes nothing but gives the address", () => {
+    expect(checkAgentField(` ${a} `, base)).toEqual({ ok: true, change: false, address: a });
+  });
+
+  it("another key's address replaces the agent", () => {
+    const other = keyAddress(hash28("e5"));
+    expect(checkAgentField(other, base)).toEqual({ ok: true, change: true, address: other, keyHash: hash28("e5"), ownKey: false });
+  });
+
+  it("flags the owner's own key", () => {
+    expect(checkAgentField(b, base)).toMatchObject({ ok: true, change: true, ownKey: true });
+  });
+
+  it("refuses script addresses, other networks and garbage", () => {
+    expect(checkAgentField(s, base)).toEqual({ ok: false, code: "scriptAddress" });
+    expect(checkAgentField(keyAddress(hash28("e5"), false), base)).toEqual({ ok: false, code: "wrongNetwork" });
+    expect(checkAgentField("addr_test1nope", base)).toEqual({ ok: false, code: "invalid" });
+  });
+
+  it("makes the form dirty when edited, and policyToForm carries the known address", () => {
+    const policy = { whitelist: [], blacklist: [], maxPerTx: 1_000_000n, maxPerWindow: 2_000_000n, windowLength: HOUR_MS, agentValidUntil: now };
+    const saved = policyToForm(policy, a);
+    expect(saved.agent).toBe(a);
+    expect(policyToForm(policy).agent).toBeUndefined();
+    expect(isPolicyFormDirty({ ...saved, agent: ` ${a} ` }, saved)).toBe(false);
+    expect(isPolicyFormDirty({ ...saved, agent: keyAddress(hash28("e5")) }, saved)).toBe(true);
+    expect(isPolicyFormDirty({ ...saved, agent: "" }, saved)).toBe(true);
+    const unknown = policyToForm(policy);
+    expect(isPolicyFormDirty({ ...unknown, agent: "" }, unknown)).toBe(false);
   });
 });

@@ -130,6 +130,19 @@ export function useWalletData(id: string) {
     [state, add, id],
   );
 
+  /**
+   * Remember the address of a new agent set by a confirmed policy update (the
+   * datum read before it still names the old agent, so it is not checked here;
+   * the intents read then checks it against the new datum).
+   */
+  const rememberAgentAddress = useCallback(
+    (address: string) => {
+      add(id, address);
+      setAgentAddressState(address);
+    },
+    [add, id],
+  );
+
   const isOwner = state.status === "ready" && connection?.keyHash === state.state.owner;
 
   return {
@@ -141,6 +154,7 @@ export function useWalletData(id: string) {
     history: entries,
     agentAddress,
     setAgentAddress,
+    rememberAgentAddress,
     isOwner,
     reload: load,
   };

@@ -126,13 +126,14 @@ export function CloseButton({ onClick, label }: { onClick(): void; label: string
 }
 
 /** A shell command in the dark CLI box. */
-export function Cli({ commands, title, note }: { commands: string[]; title?: string; note?: string }) {
+/** Terminal commands with a copy button; `copyText` (default: the commands) is what gets copied. */
+export function Cli({ commands, title, note, copyText }: { commands: string[]; title?: string; note?: string; copyText?: string }) {
   return (
     <div className="cli-box">
       {title ? (
         <div className="cli-head">
           <span>{title}</span>
-          <CopyButton text={commands.join("\n")} className="btn-on-dark-sm" />
+          <CopyButton text={copyText ?? commands.join("\n")} className="btn-on-dark-sm" />
         </div>
       ) : null}
       {commands.map((c) => (

@@ -1,5 +1,6 @@
 import {
   isPublicNetwork,
+  knownSettings,
   type Network,
   type ProviderConfig,
   selectProvider,
@@ -9,8 +10,11 @@ import {
 import { parseOutRef } from "./walletId";
 
 // The app's configuration, from Vite env vars (frontend/.env.local; see
-// .env.example). The chain provider follows the SDK's order (selectProvider):
+// .env.example; blank ones fall back to the project's root .env, see
+// vite/rootEnv.ts). The chain provider follows the SDK's order (selectProvider):
 // a local devnet indexer, then Blockfrost, then Demeter, then Koios with no key.
+// The protocol Settings default to the one bundled in the SDK for the network
+// (knownSettings); VITE_SETTINGS_* override it.
 
 export type RawEnv = {
   VITE_CARDANO_NETWORK?: string;
@@ -38,15 +42,23 @@ export type ConfigResult = { ok: true; config: AppConfig } | { ok: false; badNet
 
 const blank = (v: string | undefined) => (v ?? "").trim() === "";
 
-/** The protocol Settings deployment from its three env vars. Pure. */
-export function parseSettings(env: RawEnv): {
+/**
+ * The protocol Settings deployment from its three env vars; when they are
+ * blank, `fallback` (the SDK's bundled Settings of the network). Pure.
+ */
+export function parseSettings(
+  env: RawEnv,
+  fallback: SettingsDeployment | null = null,
+): {
   settings: SettingsDeployment | null;
   issue: SettingsIssue | null;
 } {
   const seed = (env.VITE_SETTINGS_SEED_UTXO ?? "").trim();
   const auth = (env.VITE_SETTINGS_AUTH_KEY_HASH ?? "").trim().toLowerCase();
   const delay = (env.VITE_SETTINGS_APPLY_DELAY_MS ?? "").trim();
-  if (blank(seed) && blank(auth)) return { settings: null, issue: "missing" };
+  if (blank(seed) && blank(auth)) {
+    return fallback ? { settings: fallback, issue: null } : { settings: null, issue: "missing" };
+  }
   const seedUtxo = parseOutRef(seed);
   if (seedUtxo === null || !/^[0-9a-f]{56}$/.test(auth) || (delay !== "" && !/^\d+$/.test(delay))) {
     return { settings: null, issue: "invalid" };
@@ -57,8 +69,14 @@ export function parseSettings(env: RawEnv): {
   };
 }
 
-/** The app configuration from the env vars (default network: preprod). Pure. */
-export function parseConfig(env: RawEnv): ConfigResult {
+/**
+ * The app configuration from the env vars (default network: preprod).
+ * `known` gives the bundled Settings of a network (default: the SDK's). Pure.
+ */
+export function parseConfig(
+  env: RawEnv,
+  known: (network: Network) => SettingsDeployment | null = knownSettings,
+): ConfigResult {
   const network = (env.VITE_CARDANO_NETWORK ?? "").trim() || "preprod";
   if (!isPublicNetwork(network)) return { ok: false, badNetwork: network };
   const provider = selectProvider(network, {
@@ -66,7 +84,8 @@ export function parseConfig(env: RawEnv): ConfigResult {
     BLOCKFROST_PROJECT_ID: env.VITE_BLOCKFROST_PROJECT_ID,
     DEMETER_API_KEY: env.VITE_DEMETER_API_KEY,
   });
-  const { settings, issue } = parseSettings(env);
+  // A local devnet has its own Settings instance: no bundled default there.
+  const { settings, issue } = parseSettings(env, provider.kind === "yaci" ? null : known(network));
   return {
     ok: true,
     config: { network, provider, devnet: provider.kind === "yaci", settings, settingsIssue: issue },

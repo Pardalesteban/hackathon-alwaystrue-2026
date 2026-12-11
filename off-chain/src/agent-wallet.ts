@@ -327,6 +327,21 @@ export function walletDeployment(
   };
 }
 
+/**
+ * An Agent Wallet id, as the web app shows it: its seed UTxO
+ * `<tx hash>#<index>` (`.` or `:` also accepted). Null when malformed. Pure.
+ */
+export function parseWalletId(id: string): OutRef | null {
+  const m = /^([0-9a-fA-F]{64})[#.:](\d{1,5})$/.exec(id.trim());
+  if (!m) return null;
+  return { txHash: m[1]!.toLowerCase(), outputIndex: Number(m[2]) };
+}
+
+/** The id of the wallet seeded by `seed`: `<tx hash>#<index>`. */
+export function formatWalletId(seed: OutRef): string {
+  return `${seed.txHash}#${seed.outputIndex}`;
+}
+
 // ---------------------------------------------------------------------------
 // Pure policy logic (mirrors the validator)
 // ---------------------------------------------------------------------------

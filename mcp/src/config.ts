@@ -1,73 +1,108 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { AgentWalletDeployment } from "agent-wallet-sdk";
-import { type AgentWalletEnv, loadEnv } from "agent-wallet-sdk/node";
+import { isPublicNetwork, knownSettings, type SettingsDeployment } from "agent-wallet-sdk";
+import { type AgentWalletEnv, loadEnv, loadEnvFiles, newMnemonic } from "agent-wallet-sdk/node";
 
-// Configuration of the MCP server, from the environment and two dotenv files
-// found next to this package whatever the working directory the MCP client
-// starts it in: mcp/.env.local (secrets and the deployment; gitignored) and
-// the project's shared ../.env (CARDANO_NETWORK and a local devnet's
-// INDEXER_URL). The chain provider is chosen as in the off-chain SDK:
-// INDEXER_URL, then BLOCKFROST_PROJECT_ID, DEMETER_API_KEY, else Koios.
+import { type AgentKey, resolveAgentKey } from "./agent-key.js";
+import { readWalletChoice, selectWallet, type WalletChoice, type WalletSelection } from "./wallet-choice.js";
 
-const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export { parseDeployment } from "./deployment.js";
 
-export const ENV_FILES = [resolve(packageDir, ".env.local"), resolve(packageDir, "..", ".env")];
+// Configuration of the MCP server. Nothing has to be configured by hand:
+//
+// - the network and the chain provider come from the environment, then
+//   mcp/.env.local, then the project's shared ../.env (CARDANO_NETWORK,
+//   BLOCKFROST_PROJECT_ID or DEMETER_API_KEY, and a local devnet's
+//   INDEXER_URL); the network defaults to the selected wallet's, else preprod;
+//   the provider follows the SDK (INDEXER_URL, Blockfrost, Demeter, else Koios);
+// - the agent's key: AGENT_MNEMONIC, else mcp/.agent-key, else a new one
+//   generated into that file (see ./agent-key.ts);
+// - the Agent Wallet: AGENT_WALLET_DEPLOYMENT, else mcp/.agent-wallet.json
+//   (see ./wallet-choice.ts), with the Settings bundled in the SDK.
+//
+// The files are found next to this package whatever the working directory the
+// MCP client starts it in. AGENT_WALLET_MCP_HOME moves mcp/.env.local,
+// .agent-key and .agent-wallet.json to another directory (e.g. a second agent).
+
+export const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The network when nothing sets it (the one the bundled Settings serve). */
+export const DEFAULT_NETWORK = "preprod";
+
+export type McpPaths = {
+  home: string;
+  envLocal: string;
+  rootEnv: string;
+  keyFile: string;
+  choiceFile: string;
+};
+
+export function mcpPaths(home = process.env.AGENT_WALLET_MCP_HOME?.trim() || PACKAGE_DIR): McpPaths {
+  return {
+    home,
+    envLocal: resolve(home, ".env.local"),
+    rootEnv: resolve(PACKAGE_DIR, "..", ".env"),
+    keyFile: resolve(home, ".agent-key"),
+    choiceFile: resolve(home, ".agent-wallet.json"),
+  };
+}
 
 export type McpConfig = {
   env: AgentWalletEnv & { agentMnemonic: string[] };
-  deployment: AgentWalletDeployment;
-  /** Values never to show the model (keys, the mnemonic). */
+  key: Omit<AgentKey, "words">;
+  wallet: WalletSelection;
+  /** The bundled protocol Settings of this network, if any. */
+  settings: SettingsDeployment | null;
+  paths: McpPaths;
+  /** Values never to show anyone (the mnemonic, provider keys). */
   secrets: string[];
 };
 
 export type ConfigResult = { ok: true; config: McpConfig } | { ok: false; problems: string[] };
 
-/** Parse AGENT_WALLET_DEPLOYMENT (the JSON line `just mcp-env` prints in off-chain/). */
-export function parseDeployment(raw: string | undefined): AgentWalletDeployment | string {
-  if (!raw || raw.trim() === "") {
-    return "AGENT_WALLET_DEPLOYMENT is not set (run `just mcp-env` in off-chain/ and copy its lines)";
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return "AGENT_WALLET_DEPLOYMENT is not valid JSON";
-  }
-  const d = value as Partial<AgentWalletDeployment>;
-  const hex = (v: unknown, n: number) => typeof v === "string" && new RegExp(`^[0-9a-f]{${n}}$`).test(v);
-  if (
-    !d ||
-    typeof d !== "object" ||
-    !d.seed ||
-    !hex(d.seed.txHash, 64) ||
-    !Number.isInteger(d.seed.outputIndex) ||
-    !d.settings ||
-    !hex(d.settings.policyId, 56) ||
-    typeof d.settings.tokenName !== "string" ||
-    typeof d.settings.address !== "string" ||
-    !hex(d.policyId, 56) ||
-    typeof d.nftName !== "string" ||
-    typeof d.address !== "string"
-  ) {
-    return "AGENT_WALLET_DEPLOYMENT is missing fields (seed, settings, policyId, nftName, address)";
-  }
-  return d as AgentWalletDeployment;
-}
+export function loadConfig(
+  options: { paths?: McpPaths; generate?: () => string[] } = {},
+): ConfigResult {
+  const paths = options.paths ?? mcpPaths();
+  const files = [paths.envLocal, paths.rootEnv];
+  loadEnvFiles(files);
 
-export function loadConfig(files: string[] = ENV_FILES): ConfigResult {
+  let choice: WalletChoice | null | Error;
+  try {
+    choice = readWalletChoice(paths.choiceFile);
+  } catch (error) {
+    choice = error as Error;
+  }
+  if ((process.env.CARDANO_NETWORK ?? "").trim() === "") {
+    const chosen = choice instanceof Error ? undefined : choice?.network;
+    process.env.CARDANO_NETWORK = chosen && isPublicNetwork(chosen) ? chosen : DEFAULT_NETWORK;
+  }
   const loaded = loadEnv(files);
   if (!loaded.ok) return { ok: false, problems: loaded.missing };
-  const problems: string[] = [];
-  if (!loaded.env.agentMnemonic) problems.push("AGENT_MNEMONIC is not set");
-  const deployment = parseDeployment(process.env.AGENT_WALLET_DEPLOYMENT);
-  if (typeof deployment === "string") problems.push(deployment);
-  if (problems.length > 0 || typeof deployment === "string" || !loaded.env.agentMnemonic) {
-    return { ok: false, problems };
+
+  let key: AgentKey;
+  try {
+    key = resolveAgentKey({
+      envMnemonic: process.env.AGENT_MNEMONIC,
+      file: paths.keyFile,
+      generate: options.generate ?? newMnemonic,
+    });
+  } catch (error) {
+    return { ok: false, problems: [(error as Error).message] };
   }
+
+  const env = loaded.env;
+  const settings = env.provider.kind === "yaci" ? null : knownSettings(env.network);
+  const wallet = selectWallet({
+    envDeployment: process.env.AGENT_WALLET_DEPLOYMENT,
+    choice,
+    network: env.deploymentName,
+    networkId: env.networkId,
+    settings,
+  });
   const secrets = [
-    loaded.env.agentMnemonic.join(" "),
+    key.words.join(" "),
     process.env.AGENT_MNEMONIC ?? "",
     process.env.BLOCKFROST_PROJECT_ID ?? "",
     process.env.DEMETER_API_KEY ?? "",
@@ -75,12 +110,9 @@ export function loadConfig(files: string[] = ENV_FILES): ConfigResult {
   ]
     .map((s) => s.trim())
     .filter((s) => s !== "");
+  const { words, ...keyInfo } = key;
   return {
     ok: true,
-    config: {
-      env: { ...loaded.env, agentMnemonic: loaded.env.agentMnemonic },
-      deployment,
-      secrets,
-    },
+    config: { env: { ...env, agentMnemonic: words }, key: keyInfo, wallet, settings, paths, secrets },
   };
 }

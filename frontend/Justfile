@@ -4,13 +4,15 @@
 # package (`agent-wallet-sdk`, file:../off-chain, through its dist exports) and
 # reads the validator blueprint from ../blueprint/plutus.json at build time
 # (when it is missing the app still builds and says so).
-# Configuration: frontend/.env.local (see .env.example; `just -f
-# off-chain/Justfile frontend-env` prints the protocol Settings lines).
+# Configuration: none needed. The network and provider key come from the root
+# .env (`just setup`) and the protocol Settings from the SDK; frontend/.env.local
+# overrides them (see .env.example).
 # Part of hackathon-alwaystrue-2026
 
-# Build the SDK package when its dist is missing (a fresh checkout).
+# Build the SDK package when its dist is missing (a fresh checkout) or predates
+# the bundled protocol Settings (known-settings).
 _sdk:
-    @if [ ! -f ../off-chain/dist/index.js ]; then just -f ../off-chain/Justfile build; fi
+    @if [ ! -f ../off-chain/dist/index.js ] || [ ! -f ../off-chain/dist/known-settings.js ]; then just -f ../off-chain/Justfile build; fi
 
 # Install dependencies only when needed (node_modules missing, or package.json
 # changed since the last install).

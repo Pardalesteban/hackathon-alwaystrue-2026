@@ -14,7 +14,12 @@ import {
   resolveNetwork,
   selectProvider,
 } from "./providers.js";
-import { type ChainProvider, ProtocolSettings, type SettingsDeployment } from "./settings.js";
+import {
+  chainTime,
+  type ChainProvider,
+  ProtocolSettings,
+  type SettingsDeployment,
+} from "./settings.js";
 
 // The provider selection, construction and chain waits are browser-safe and
 // live in ./providers.ts; re-exported here for existing importers.
@@ -149,6 +154,26 @@ export async function walletFromMnemonic(
   });
   await wallet.init();
   return wallet;
+}
+
+/** A new 24-word mnemonic (a fresh key). Never log it. */
+export function newMnemonic(): string[] {
+  return MeshWallet.brew() as string[];
+}
+
+/** The base address of a mnemonic's first account on `networkId`; offline. */
+export async function mnemonicAddress(mnemonic: string[], networkId: 0 | 1): Promise<string> {
+  const wallet = new MeshWallet({ networkId, key: { type: "mnemonic", words: mnemonic } });
+  await wallet.init();
+  return wallet.getChangeAddress();
+}
+
+/**
+ * Whether the configured provider answers: reads the chain's latest block
+ * time. Returns it (POSIX ms), or throws the provider's error.
+ */
+export async function checkProvider(config: ProviderConfig): Promise<number> {
+  return chainTime(createProvider(config));
 }
 
 /** Everything a command needs: provider, network, and the signer it asked for. */

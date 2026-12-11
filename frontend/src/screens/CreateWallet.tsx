@@ -7,8 +7,9 @@ import { useSession } from "../app/session";
 import { useTx } from "../app/tx";
 import { ArrowRight, WalletIcon } from "../components/Icons";
 import { PolicyFields } from "../components/PolicyFields";
-import { Ada, CopyButton, Stamp } from "../components/ui";
+import { Ada, Cli, CopyButton, Stamp } from "../components/ui";
 import type { MessageKey } from "../i18n";
+import { FAUCET_URL, type GeneratedAgentKey, generateAgentKey, registerCommand, useWalletCommand } from "../lib/agentKey";
 import { formatAda, formatDateTime, formatDuration, parseAda, shortAddress, shortHash } from "../lib/format";
 import {
   emptyPolicyForm,
@@ -38,6 +39,26 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
   const [depositError, setDepositError] = useState<MessageKey | null>(null);
   const [created, setCreated] = useState<string | null>(null);
   const deploymentRef = useRef<AgentWalletDeployment | null>(null);
+  // A key generated here for the agent: in this component's state only, never
+  // stored; dropped when the wizard is left.
+  const [generated, setGenerated] = useState<GeneratedAgentKey | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [copiedAck, setCopiedAck] = useState(false);
+  const leave = (then: () => void) => {
+    setGenerated(null);
+    then();
+  };
+  const generate = () => {
+    setGenerating(true);
+    void generateAgentKey(networkId)
+      .then((key) => {
+        setGenerated(key);
+        setAgentInput(key.address);
+        setCopiedAck(false);
+      })
+      .finally(() => setGenerating(false));
+  };
+  const keyReady = generated === null || copiedAck;
 
   const prefix = networkId === 1 ? "addr1" : "addr_test1";
   const agent = useMemo(() => (agentInput.trim() ? parseAgentAddress(agentInput, networkId) : null), [agentInput, networkId]);
@@ -68,7 +89,7 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
   };
 
   const canGo = (target: Step): boolean => {
-    if (target >= 2 && !(agent && agent.ok)) return false;
+    if (target >= 2 && !(agent && agent.ok && keyReady)) return false;
     if (target >= 3 && !validatePolicy()) return false;
     if (target >= 4 && !validateDeposit()) return false;
     return true;
@@ -150,19 +171,59 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
             <h3>{t("create.agentTitle")}</h3>
           </div>
           <p className="list-desc">{t("create.agentText")}</p>
+          <button type="button" className="btn btn-primary" onClick={generate} disabled={generating || created !== null}>
+            {generating ? t("create.generating") : t("create.generateAgent")}
+          </button>
+          <p className="list-desc" style={{ marginTop: 16 }}>
+            {t("create.generateOr")}
+          </p>
           <div className="field">
             <label htmlFor="agent-address">{t("create.agentLabel")}</label>
             <input
               id="agent-address"
               className="input mono"
               value={agentInput}
-              onChange={(e) => setAgentInput(e.target.value)}
+              onChange={(e) => {
+                setAgentInput(e.target.value);
+                // Another address than the generated one: that key is not used.
+                if (generated && e.target.value.trim() !== generated.address) setGenerated(null);
+              }}
               placeholder={t("create.agentPlaceholder", { prefix })}
               aria-invalid={agent !== null && !agent.ok}
               autoComplete="off"
               spellCheck={false}
             />
+            <span className="field-hint">{t("create.agentHint")}</span>
           </div>
+          {generated ? (
+            <div style={{ display: "grid", gap: 12, marginBottom: 16 }}>
+              <div className="keyhash-panel">
+                <div className="keyhash-head">
+                  <span className="keyhash-label">{t("create.generatedTitle")}</span>
+                </div>
+                <div className="keyhash-value-box">
+                  <span className="keyhash-code">{generated.address}</span>
+                  <CopyButton text={generated.address} />
+                </div>
+                {networkId !== 1 ? (
+                  <a className="field-hint" href={FAUCET_URL} target="_blank" rel="noreferrer">
+                    {t("create.faucet")}
+                  </a>
+                ) : null}
+              </div>
+              <Cli
+                title={t("create.registerTitle")}
+                commands={[registerCommand(generated.words).display]}
+                copyText={registerCommand(generated.words).copy}
+                note={t("create.registerWarning")}
+              />
+              <label className="confirm-check">
+                <input type="checkbox" checked={copiedAck} onChange={(e) => setCopiedAck(e.target.checked)} />
+                <span>{t("create.copiedConfirm")}</span>
+              </label>
+              {!copiedAck ? <span className="field-hint">{t("create.copyFirst")}</span> : null}
+            </div>
+          ) : null}
           {agent === null ? (
             <div className="keyhash-panel is-neutral">
               <div className="keyhash-label" style={{ marginBottom: 4 }}>
@@ -296,6 +357,21 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
               <p className="cli-note">{t("create.doneText")}</p>
             </div>
           ) : null}
+          {created ? (
+            <div style={{ marginTop: 16 }}>
+              {generated ? (
+                <Cli
+                  title={t("create.connectTitle")}
+                  commands={[registerCommand(generated.words, created).display]}
+                  copyText={registerCommand(generated.words, created).copy}
+                  note={`${t("create.connectNoteGenerated")} ${t("create.registerWarning")}`}
+                />
+              ) : (
+                <Cli title={t("create.connectTitle")} commands={[useWalletCommand(created)]} note={t("create.connectNote")} />
+              )}
+              <p className="field-hint">{t("create.tellAi", { id: created })}</p>
+            </div>
+          ) : null}
           <div className="summary-sections">
             <div className="summary-block">
               <div className="summary-block-head">
@@ -382,13 +458,13 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
         <span className="wizard-footer-note">{t("create.footNote")}</span>
         <div className="wizard-footer-actions">
           {created ? (
-            <button type="button" className="btn btn-primary" onClick={() => onDone(created)}>
+            <button type="button" className="btn btn-primary" onClick={() => leave(() => onDone(created))}>
               {t("create.openDashboard")}
               <ArrowRight />
             </button>
           ) : (
             <>
-              <button type="button" className="btn btn-subtle" onClick={step === 1 ? onCancel : () => setStep((step - 1) as Step)}>
+              <button type="button" className="btn btn-subtle" onClick={step === 1 ? () => leave(onCancel) : () => setStep((step - 1) as Step)}>
                 {step === 1 ? t("create.cancel") : t("create.prev")}
               </button>
               {step < 4 ? (
@@ -396,7 +472,7 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
                   type="button"
                   className="btn btn-primary"
                   onClick={() => go((step + 1) as Step)}
-                  disabled={step === 1 && !(agent && agent.ok)}
+                  disabled={step === 1 && !(agent && agent.ok && keyReady)}
                 >
                   {t("create.next")}
                   <ArrowRight />

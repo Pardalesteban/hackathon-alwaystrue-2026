@@ -47,11 +47,108 @@ test-frontend:
     @just -f frontend/Justfile test
 
 # Long-running, not part of build/test. Builds the blueprint first when it is
-# missing; settings and provider come from frontend/.env.local.
-# Owner web app on http://localhost:5173 against Cardano preprod
+# missing. Network and provider key from the root .env (`just setup`), Settings
+# from the SDK; frontend/.env.local VITE_ values override (default: preprod).
+# Owner web app on http://localhost:5173
 frontend:
     @if [ ! -f blueprint/plutus.json ]; then just -f on-chain/Justfile build; fi
-    @VITE_CARDANO_NETWORK=preprod just -f frontend/Justfile dev
+    @just -f frontend/Justfile dev
+
+# --- First steps (interactive / per machine; not part of build or test) ---
+
+# Writes only CARDANO_NETWORK, DEMETER_API_KEY and BLOCKFROST_PROJECT_ID in the
+# root .env (gitignored; created from .env.example); the key is never echoed.
+# One-time setup of this machine: network and chain provider key (asks)
+setup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ -f .env ] || cp .env.example .env
+    chmod 600 .env
+    set_key() {
+      K="$1" V="$2" awk 'BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; done = 0 }
+        index($0, k "=") == 1 { if (!done) print k "=" v; done = 1; next }
+        { print }
+        END { if (!done) print k "=" v }' .env > .env.tmp
+      cat .env.tmp > .env && rm -f .env.tmp
+    }
+    current=$(grep -E '^CARDANO_NETWORK=' .env | tail -n1 | cut -d= -f2- | tr -d '[:space:]"' || true)
+    read -r -p "Red (preview | preprod | mainnet) [${current:-preprod}]: " network
+    network=${network:-${current:-preprod}}
+    case "$network" in preview|preprod|mainnet) ;; *) echo "Red inválida: $network"; exit 1;; esac
+    set_key CARDANO_NETWORK "$network"
+    echo "Proveedor de la cadena: [d] Demeter (DEMETER_API_KEY) o [b] Blockfrost (project id)."
+    read -r -p "¿Cuál? [d]: " kind
+    kind=${kind:-d}
+    read -r -s -p "Pegá la clave (no se muestra; Enter vacío deja la actual): " key; echo
+    if [ -n "$key" ]; then
+      case "$kind" in
+        d|D) set_key DEMETER_API_KEY "$key"; set_key BLOCKFROST_PROJECT_ID "";;
+        b|B) set_key BLOCKFROST_PROJECT_ID "$key"; set_key DEMETER_API_KEY "";;
+        *) echo "Opción inválida: $kind"; exit 1;;
+      esac
+      echo "Clave guardada en .env (${#key} caracteres)."
+    else
+      echo "Sin clave nueva: se mantiene la de .env (o Koios público si no hay)."
+    fi
+    unset key
+    echo "Probando el proveedor..."
+    if just -f off-chain/Justfile provider-check; then
+      echo "Listo. Próximos pasos:"
+    else
+      echo "FALLÓ: revisá la red y la clave (just setup de nuevo). Próximos pasos, cuando ande:"
+    fi
+    echo "  just build      # compila todo"
+    echo "  just agent      # crea la clave del agente y muestra su dirección"
+    echo "  just frontend   # la web app en http://localhost:5173"
+
+# Creates the agent's key on first use (mcp/.agent-key, never printed); also
+# prints its fee balance, the Agent Wallet in use and the Claude Code command.
+# The AI agent's address, for the web app
+agent:
+    @just -f mcp/Justfile agent
+
+# For an agent key generated in the web app: registers the MCP server in Claude
+# Code with that key (AGENT_MNEMONIC in the client's env, which wins over
+# mcp/.agent-key) and, given an id, selects that Agent Wallet. The words are a
+# positional argument, never echoed. Without the `claude` CLI it prints the
+# config for other MCP clients (words masked).
+# Register the MCP server with a key made in the web app (the app gives the command)
+[positional-arguments]
+mcp-register words id="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    words=$(printf '%s' "$1" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
+    id="${2:-}"
+    count=$(printf '%s' "$words" | wc -w | tr -d ' ')
+    case "$count" in 12|15|18|21|24) ;; *) echo "Eso no es una clave de agente ($count palabras; se esperan 24). Copiá de nuevo el comando de la web app."; exit 1;; esac
+    if ! printf '%s' "$words" | grep -Eq '^[a-z ]+$'; then echo "La clave tiene caracteres inválidos. Copiá de nuevo el comando de la web app."; exit 1; fi
+    just -f mcp/Justfile build
+    server="$PWD/mcp/dist/index.js"
+    mask() { W="$words" awk '{ w = ENVIRON["W"]; while ((i = index($0, w)) > 0) $0 = substr($0, 1, i - 1) "••••••" substr($0, i + length(w)); print }'; }
+    address=$(AGENT_MNEMONIC="$words" node mcp/dist/cli.js agent 2>&1 | mask | grep -E '^Dirección:' || true)
+    echo "Agente: ${address#Dirección: }"
+    if command -v claude >/dev/null 2>&1; then
+      if claude mcp get agent-wallet >/dev/null 2>&1; then
+        echo "Reemplazando el registro anterior de agent-wallet en Claude Code."
+        claude mcp remove agent-wallet 2>&1 | mask || true
+      fi
+      claude mcp add agent-wallet -e AGENT_MNEMONIC="$words" -- node "$server" 2>&1 | mask
+      echo "Listo: el MCP agent-wallet quedó registrado en Claude Code con la clave de tu agente."
+    else
+      echo "No encontré el CLI 'claude'. Para otro cliente MCP, agregá esto a su configuración"
+      echo "(reemplazá •••••• por las 24 palabras del comando que copiaste):"
+      echo "  { \"mcpServers\": { \"agent-wallet\": { \"command\": \"node\", \"args\": [\"$server\"],"
+      echo "    \"env\": { \"AGENT_MNEMONIC\": \"••••••\" } } } }"
+    fi
+    if [ -n "$id" ]; then
+      AGENT_MNEMONIC="$words" node mcp/dist/cli.js use-wallet "$id" 2>&1 | mask
+    else
+      echo "Cuando crees la Agent Wallet, decile a la IA: \"usá la wallet <id>\" (o corré de nuevo este comando con el id)."
+    fi
+
+# Choose the Agent Wallet the MCP server spends from, by its id (shown in the web app).
+use-wallet id:
+    @just -f mcp/Justfile use-wallet '{{id}}'
 
 # --- Devnet (Yaci DevKit) ---
 test-integration:

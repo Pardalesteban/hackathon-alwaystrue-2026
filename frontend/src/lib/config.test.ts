@@ -8,7 +8,7 @@ const auth = "ef".repeat(28);
 
 describe("parseConfig", () => {
   it("defaults to preprod on public Koios", () => {
-    const r = parseConfig({});
+    const r = parseConfig({}, () => null);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.config.network).toBe("preprod");
@@ -27,6 +27,26 @@ describe("parseConfig", () => {
     expect(dm.ok && dm.config.provider.kind).toBe("demeter");
     const bf = parseConfig({ VITE_BLOCKFROST_PROJECT_ID: "preprodKey", VITE_INDEXER_URL: "  " });
     expect(bf.ok && bf.config.provider.kind).toBe("blockfrost");
+  });
+
+  it("uses the SDK's bundled Settings when VITE_SETTINGS_* are blank; VITE_ values override", () => {
+    const bundled = { seedUtxo: parseOutRef(seed)!, authKeyHash: auth, applyDelay: 0 };
+    const known = (n: string) => (n === "preprod" ? bundled : null);
+    const r = parseConfig({ VITE_SETTINGS_SEED_UTXO: " " }, known);
+    expect(r.ok && r.config.settings).toEqual(bundled);
+    expect(r.ok && r.config.settingsIssue).toBeNull();
+    const other = `${"12".repeat(32)}#4`;
+    const o = parseConfig({ VITE_SETTINGS_SEED_UTXO: other, VITE_SETTINGS_AUTH_KEY_HASH: auth }, known);
+    expect(o.ok && o.config.settings?.seedUtxo).toEqual(parseOutRef(other));
+    const pv = parseConfig({ VITE_CARDANO_NETWORK: "preview" }, known);
+    expect(pv.ok && pv.config.settingsIssue).toBe("missing");
+    const dev = parseConfig({ VITE_INDEXER_URL: "http://localhost:8080/api/v1/" }, known);
+    expect(dev.ok && dev.config.settingsIssue).toBe("missing");
+  });
+
+  it("the real SDK table gives a well-formed preprod default when bundled", () => {
+    const r = parseConfig({});
+    if (r.ok && r.config.settings) expect(r.config.settings.authKeyHash).toMatch(/^[0-9a-f]{56}$/);
   });
 
   it("refuses an unknown network", () => {

@@ -2,12 +2,18 @@
 // built library carries the validators with it — consumers importing the
 // package from a frontend or backend don't have to supply plutus.json.
 //
+// It also bundles the protocol Settings deployments of deployments/<network>.json
+// (their public `settings` entries only) into src/settings.generated.ts, for
+// `knownSettings(network)` (see ./known-settings.mjs).
+//
 // Runs automatically before build/test/start (npm "pre" hooks). Reads
 // ../blueprint/plutus.json if present; otherwise emits a null placeholder so
 // the sources still type-check before the on-chain component has been built.
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { knownSettingsModule, readKnownSettings } from "./known-settings.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const blueprintPath = resolve(here, "..", "..", "blueprint", "plutus.json");
@@ -34,3 +40,8 @@ if (existsSync(blueprintPath)) {
 
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, header + body);
+
+const settingsOut = resolve(here, "..", "src", "settings.generated.ts");
+const known = readKnownSettings(resolve(here, "..", "deployments"));
+writeFileSync(settingsOut, knownSettingsModule(known));
+console.log(`Bundled Settings for: ${Object.keys(known).join(", ") || "(none)"}.`);
