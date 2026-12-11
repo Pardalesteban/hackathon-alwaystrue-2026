@@ -19,8 +19,11 @@ afterEach(() => {
   for (const s of servers.splice(0)) s.close();
 });
 
+const FACTS = { configured: true, network: "preprod", agent_address: "addr_test1qagent", wallet_id: null };
+
 async function serve(token: string | null, tokenProblem?: string): Promise<string> {
   const handler = createHttpHandler({
+    describe: async () => FACTS,
     newServer: () => createServer(async () => Promise.reject(new Error("No Agent Wallet is selected."))),
     token,
     tokenProblem,
@@ -68,9 +71,13 @@ describe("HTTP transport", () => {
 
   it("answers /health without the token and tells nothing else", async () => {
     const base = await serve(TOKEN);
-    const res = await fetch(`${base}/health`);
+    const res = await fetch(`${base}/health`, { headers: { origin: "http://localhost:5173" } });
     expect(res.status).toBe(200);
-    expect(JSON.stringify(await res.json())).not.toContain(TOKEN);
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: true, name: "agent-wallet", mcp: "/mcp", ...FACTS });
+    expect(JSON.stringify(body)).not.toContain(TOKEN);
+    expect((await fetch(`${base}/health`, { method: "OPTIONS" })).status).toBe(204);
     expect((await fetch(`${base}/other`)).status).toBe(404);
   });
 

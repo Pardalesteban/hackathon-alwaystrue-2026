@@ -14,7 +14,9 @@ import { SERVER_NAME, SERVER_VERSION } from "./server.js";
 //
 // Every /mcp request must carry `Authorization: Bearer <token>`: whoever holds
 // the token makes the agent pay (always within the wallet's on-chain policy).
-// GET /health answers without it and tells nothing but that it is up.
+// GET /health answers without it, to any origin (the web app finds the server
+// with it), and tells only public chain data: the network, the agent's
+// address and the id of the wallet in use. Never the token nor the key.
 
 /** The shortest token accepted (32 bytes as hex). */
 export const MIN_TOKEN_LENGTH = 32;
@@ -79,13 +81,32 @@ const rpcError = (code: number, message: string) => ({ jsonrpc: "2.0", error: { 
  */
 export function createHttpHandler(options: {
   newServer: () => McpServer;
+  /** Public facts for /health (network, agent address, wallet id). */
+  describe?: () => Promise<Record<string, unknown>>;
   token: string | null;
   tokenProblem?: string;
 }) {
   return async (req: IncomingMessage, res: ServerResponse, parsedBody?: unknown): Promise<void> => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname.replace(/\/+$/, "") || "/";
     if (path === "/" || path === "/health" || path === "/api/health") {
-      sendJson(res, 200, { ok: true, name: SERVER_NAME, version: SERVER_VERSION, mcp: "/mcp" });
+      const cors = { "access-control-allow-origin": "*", "cache-control": "no-store" };
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, { ...cors, "access-control-allow-methods": "GET", "access-control-max-age": "600" });
+        res.end();
+        return;
+      }
+      let facts: Record<string, unknown> = {};
+      try {
+        facts = (await options.describe?.()) ?? {};
+      } catch {
+        facts = { configured: false };
+      }
+      sendJson(
+        res,
+        200,
+        { ok: true, name: SERVER_NAME, version: SERVER_VERSION, mcp: "/mcp", auth: "bearer", ...facts },
+        cors,
+      );
       return;
     }
     if (!MCP_PATHS.has(path)) {

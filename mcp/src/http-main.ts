@@ -28,7 +28,7 @@ try {
 
 const host = (process.env.HOST ?? "").trim() || "127.0.0.1";
 const port = Number((process.env.PORT ?? "").trim() || 8787);
-const handler = createHttpHandler({ newServer: app.newServer, token, tokenProblem });
+const handler = createHttpHandler({ newServer: app.newServer, describe: app.describe, token, tokenProblem });
 const http = createServer((req, res) => void handler(req, res));
 
 http.listen(port, host, () => {

@@ -4765,3 +4765,99 @@ body.is-disconnected .desktop-nav,
     display: none;
   }
 }
+
+/* "Connect your AI": where the server runs, and finding a remote one. */
+.mcp-help-where {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.mcp-find-row {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mcp-find-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.mcp-find-row .btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mcp-found {
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  font-size: 14px;
+  min-width: 0;
+}
+
+.mcp-found.is-ok {
+  background: var(--approve-bg);
+  border-color: var(--approve-border);
+}
+
+.mcp-found.is-error {
+  background: var(--reject-bg);
+  border-color: var(--reject-border);
+  color: var(--reject-ink);
+}
+
+.mcp-found-title {
+  margin: 0 0 8px;
+  font-weight: 600;
+  color: var(--approve-ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-found-version {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.mcp-found-warn {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm, 6px);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-ink);
+}
+
+.mcp-found-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.mcp-found-facts dt {
+  color: var(--ink-muted);
+}
+
+.mcp-found-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-found-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mcp-found .mcp-found-hint {
+  display: block;
+  margin: 12px 0 0;
+}

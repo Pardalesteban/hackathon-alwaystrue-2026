@@ -21,7 +21,7 @@ try {
   tokenProblem = (error as Error).message;
 }
 
-const handle = createHttpHandler({ newServer: app.newServer, token, tokenProblem });
+const handle = createHttpHandler({ newServer: app.newServer, describe: app.describe, token, tokenProblem });
 
 export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse): Promise<void> {
   await handle(req, res, req.body);

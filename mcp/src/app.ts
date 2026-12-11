@@ -13,6 +13,8 @@ export type App = {
   runtime: AgentRuntime | undefined;
   /** A new MCP server over the shared runtime (one per HTTP request). */
   newServer(): McpServer;
+  /** Public facts for the HTTP /health (no secret, no chain call). */
+  describe(): Promise<Record<string, unknown>>;
 };
 
 export function createApp(loaded: ConfigResult = loadConfig()): App {
@@ -26,6 +28,16 @@ export function createApp(loaded: ConfigResult = loadConfig()): App {
   return {
     loaded,
     runtime,
+    describe: async () => {
+      if (!runtime) return { configured: false };
+      const selection = runtime.walletSelection();
+      return {
+        configured: true,
+        network: runtime.network,
+        agent_address: await runtime.agentAddress(),
+        wallet_id: "id" in selection ? selection.id : null,
+      };
+    },
     newServer: () =>
       createServer(
         () => (runtime ? runtime.getPort() : Promise.reject(notConfigured())),

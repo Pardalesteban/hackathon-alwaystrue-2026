@@ -125,7 +125,15 @@ Every request to `/mcp` must carry `Authorization: Bearer <token>`. Whoever
 holds the token can make the agent pay, always within the wallet's on-chain
 policy (limits, whitelist, blacklist, expiry); the owner can pause it from the
 web app at any time. Keep the token secret and serve the internet over HTTPS
-only. `GET /health` answers without the token and tells only that it is up.
+only.
+
+However it is hosted, it is reached the same way: an IP or a domain, at
+`<base>/mcp` (`http://<ip>:8787/mcp` on a machine or a container,
+`https://<domain>/mcp` behind HTTPS or on Vercel). `GET /health` answers
+without the token, to any origin, with public chain data only: the network, the
+agent's address and the id of the wallet in use. The web app's "Connect your
+AI" guide (On a server) finds the server from its IP or domain with it, and
+writes each client's registration with that URL.
 
 The server is stateless: each request gets a fresh MCP session over the same
 agent, so any instance can answer any request.
