@@ -1635,6 +1635,20 @@ button {
   border-top: 1px solid var(--border);
 }
 
+.policy-save-bar.is-dirty {
+  position: sticky;
+  bottom: 16px;
+  z-index: 5;
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  box-shadow: 0 8px 24px rgba(146, 64, 14, 0.12);
+}
+
+.policy-dirty-note {
+  color: var(--warn-ink);
+  margin-bottom: 4px;
+}
+
 .policy-save-bar {
   margin-top: 22px;
   background: var(--surface);
@@ -4390,6 +4404,9 @@ body.is-disconnected .desktop-nav,
 @media (max-width: 767px) {
   .desktop-nav {
     display: none;
+  }
+  .policy-save-bar.is-dirty {
+    bottom: calc(var(--bottom-nav-h) + 12px + env(safe-area-inset-bottom));
   }
   .bottom-nav {
     display: block;

@@ -16,7 +16,7 @@ import { Voucher } from "../components/Voucher";
 import type { MessageKey } from "../i18n";
 import { formatAda, formatDate, formatDateTime, formatDuration, shortAddress, shortHash } from "../lib/format";
 import { addressUrl } from "../lib/links";
-import { formToPolicy, policyChanges, policyToForm, type PolicyErrors, type PolicyForm } from "../lib/policyForm";
+import { formToPolicy, isPolicyFormDirty, policyChanges, policyToForm, type PolicyErrors, type PolicyForm } from "../lib/policyForm";
 import {
   type ActivityKind,
   activityItems,
@@ -733,6 +733,7 @@ function PolicyTab({ data, ws }: { data: WalletData; ws: WalletState }) {
   const [form, setForm] = useState<PolicyForm>(initial);
   const [errors, setErrors] = useState<PolicyErrors>({});
   const [message, setMessage] = useState<MessageKey | null>(null);
+  const dirty = data.isOwner && isPolicyFormDirty(form, initial);
 
   const save = () => {
     const result = formToPolicy(form, { networkId, now: Date.now(), requireFuture: false });
@@ -767,8 +768,13 @@ function PolicyTab({ data, ws }: { data: WalletData; ws: WalletState }) {
       <p className="field-hint" style={{ marginTop: 12 }}>
         {t("policy.agentKey", { keyHash: ws.agent })}
       </p>
-      <div className="policy-save-bar">
+      <div className={`policy-save-bar${dirty ? " is-dirty" : ""}`}>
         <div className="policy-save-note">
+          {dirty ? (
+            <div className="policy-dirty-note" role="status">
+              <strong>{t("policy.unsavedTitle")}</strong> {t("policy.unsavedText")}
+            </div>
+          ) : null}
           {data.isOwner ? t("policy.saveNote") : t("policy.readOnly")}
           {message ? (
             <div className={message === "policy.fixErrors" ? "field-error visible" : "field-hint"} role="status">

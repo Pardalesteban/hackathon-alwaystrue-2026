@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { baseAddress, hash28, keyAddress, scriptAddress } from "../test/addresses";
 import { toDateTimeLocal } from "./format";
 import {
+  isPolicyFormDirty,
   checkAddress,
   emptyPolicyForm,
   formToPolicy,
@@ -119,5 +120,24 @@ describe("policyToForm / policyChanges", () => {
     const f = emptyPolicyForm(now);
     expect(f.windowHours).toBe("24");
     expect(f.agentValidUntil).toBe(toDateTimeLocal(now + 30 * 24 * HOUR_MS));
+  });
+});
+
+describe("isPolicyFormDirty", () => {
+  const saved = {
+    whitelist: ["addr_test1a"],
+    blacklist: [],
+    maxPerTxAda: "10",
+    maxPerWindowAda: "25",
+    windowHours: "24",
+    agentValidUntil: "2027-01-09T17:36",
+  };
+  it("is clean when nothing changed (spaces ignored)", () => {
+    expect(isPolicyFormDirty({ ...saved, maxPerTxAda: " 10 " }, saved)).toBe(false);
+  });
+  it("is dirty on any edit", () => {
+    expect(isPolicyFormDirty({ ...saved, maxPerTxAda: "11" }, saved)).toBe(true);
+    expect(isPolicyFormDirty({ ...saved, blacklist: ["addr_test1b"] }, saved)).toBe(true);
+    expect(isPolicyFormDirty({ ...saved, whitelist: [] }, saved)).toBe(true);
   });
 });

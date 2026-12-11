@@ -27,6 +27,20 @@ export type PolicyForm = {
   agentValidUntil: string;
 };
 
+/** True when the form differs from `saved` (e.g. the policy on chain). Pure. */
+export function isPolicyFormDirty(form: PolicyForm, saved: PolicyForm): boolean {
+  const norm = (f: PolicyForm) =>
+    JSON.stringify([
+      f.whitelist.map((a) => a.trim()),
+      f.blacklist.map((a) => a.trim()),
+      f.maxPerTxAda.trim(),
+      f.maxPerWindowAda.trim(),
+      f.windowHours.trim(),
+      f.agentValidUntil.trim(),
+    ]);
+  return norm(form) !== norm(saved);
+}
+
 /** Error codes; the UI maps each to a message (i18n key `policyError.<code>`). */
 export type AddressError = "empty" | "invalid" | "wrongNetwork" | "scriptAddress";
 export type PolicyErrorCode =
