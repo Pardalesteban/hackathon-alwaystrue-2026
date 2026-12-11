@@ -50,9 +50,10 @@ test-frontend:
 # missing. Network and provider key from the root .env (`just setup`), Settings
 # from the SDK; frontend/.env.local VITE_ values override (default: preprod).
 # Owner web app on http://localhost:5173
-frontend:
+# `just frontend --host` also serves it to other devices on the local network.
+frontend *args:
     @if [ ! -f blueprint/plutus.json ]; then just -f on-chain/Justfile build; fi
-    @just -f frontend/Justfile dev
+    @just -f frontend/Justfile dev {{args}}
 
 # --- First steps (interactive / per machine; not part of build or test) ---
 

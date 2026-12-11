@@ -31,8 +31,8 @@ test: _install
 # preprod when unset).
 # --force: re-bundle dependencies on every start, so a rebuilt local SDK
 # (agent-wallet-sdk, linked from ../off-chain) is never served from a stale cache.
-dev: _install
-    npx vite --force
+dev *args: _install
+    npx vite --force {{args}}
 
 # Serve the production build from dist/.
 preview: build
