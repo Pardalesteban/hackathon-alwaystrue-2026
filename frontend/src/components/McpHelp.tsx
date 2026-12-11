@@ -11,9 +11,9 @@ import { Cli, CloseButton, Modal } from "./ui";
 // repo's folder: commands run from the repo root use $PWD, config files take
 // the absolute path that `just agent` prints.
 
-type Client = "claudeCode" | "claudeDesktop" | "codex" | "cursor" | "vscode" | "gemini" | "other";
+type Client = "claudeCode" | "claudeDesktop" | "codex" | "cursor" | "gemini" | "other";
 
-const CLIENTS: Client[] = ["claudeCode", "claudeDesktop", "codex", "cursor", "vscode", "gemini", "other"];
+const CLIENTS: Client[] = ["claudeCode", "claudeDesktop", "codex", "cursor", "gemini", "other"];
 
 const SERVER = "/RUTA/DEL/REPO/mcp/dist/index.js";
 
@@ -37,20 +37,6 @@ const SNIPPETS: Record<Client, { file?: string; commands: string[] }> = {
     commands: [`[mcp_servers.agent-wallet]\ncommand = "node"\nargs = ["${SERVER}"]`],
   },
   cursor: { file: "~/.cursor/mcp.json", commands: [mcpServersJson] },
-  vscode: {
-    file: "MCP: Open User Configuration (mcp.json)",
-    commands: [
-      `{
-  "servers": {
-    "agent-wallet": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["${SERVER}"]
-    }
-  }
-}`,
-    ],
-  },
   gemini: { file: "~/.gemini/settings.json", commands: [mcpServersJson] },
   other: { commands: [mcpServersJson] },
 };
