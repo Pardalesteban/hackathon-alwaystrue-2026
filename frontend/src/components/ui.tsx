@@ -127,7 +127,20 @@ export function CloseButton({ onClick, label }: { onClick(): void; label: string
 
 /** A shell command in the dark CLI box. */
 /** Terminal commands with a copy button; `copyText` (default: the commands) is what gets copied. */
-export function Cli({ commands, title, note, copyText }: { commands: string[]; title?: string; note?: string; copyText?: string }) {
+export function Cli({
+  commands,
+  title,
+  note,
+  copyText,
+  prompt = true,
+}: {
+  commands: string[];
+  title?: string;
+  note?: string;
+  copyText?: string;
+  /** Show the "$" prompt (off for file contents). */
+  prompt?: boolean;
+}) {
   return (
     <div className="cli-box">
       {title ? (
@@ -138,7 +151,7 @@ export function Cli({ commands, title, note, copyText }: { commands: string[]; t
       ) : null}
       {commands.map((c) => (
         <p className="cli-cmd" key={c}>
-          <span className="cli-prompt">$</span>
+          {prompt ? <span className="cli-prompt">$</span> : null}
           {c}
         </p>
       ))}

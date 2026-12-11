@@ -4698,3 +4698,52 @@ body.is-disconnected .desktop-nav,
   font-weight: 700;
   color: var(--ink-2);
 }
+
+/* "Connect your AI" help: top-bar button and guide modal. */
+.help-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-help-modal {
+  max-width: 680px;
+  width: 100%;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.mcp-help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mcp-help-steps {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+  display: grid;
+  gap: 18px;
+}
+
+.mcp-help-steps > li {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mcp-help-clients {
+  flex-wrap: wrap;
+}
+
+.mcp-help-modal .cli-cmd {
+  font-size: 12.5px;
+}
+
+@media (max-width: 560px) {
+  .help-btn-label {
+    display: none;
+  }
+}

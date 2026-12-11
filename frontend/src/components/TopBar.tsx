@@ -4,6 +4,7 @@ import type { MessageKey } from "../i18n";
 import type { AppConfig } from "../lib/config";
 import { shortAddress } from "../lib/format";
 import { Doc, Grid, Pulse, Shield, ShieldCheck } from "./Icons";
+import { McpHelpButton } from "./McpHelp";
 
 export type Tab = "panel" | "requests" | "activity" | "policy";
 
@@ -60,6 +61,7 @@ export function TopBar({ nav, onHome }: { nav: NavProps | null; onHome(): void }
         ) : null}
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <McpHelpButton />
           <button
             type="button"
             className="btn-ghost-sm"

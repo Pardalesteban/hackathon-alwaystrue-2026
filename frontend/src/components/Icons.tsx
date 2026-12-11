@@ -46,3 +46,5 @@ export const Alert = ({ size = 18 }: P) =>
 export const Ban = ({ size = 13 }: P) => svg(size, <><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></>);
 export const Search = ({ size = 16 }: P) => svg(size, <><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.35-4.35" /></>);
 export const Plus = ({ size = 16 }: P) => svg(size, <><path d="M12 5v14" /><path d="M5 12h14" /></>, 2.3);
+export const Help = ({ size = 16 }: P) =>
+  svg(size, <><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></>);
