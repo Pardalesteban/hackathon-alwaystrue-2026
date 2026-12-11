@@ -21,6 +21,19 @@ import { Cli, CloseButton, CopyButton, Modal, Spinner } from "./ui";
 type Where = "local" | "remote";
 
 const SERVER_KEY = "agent-wallet:mcp-server";
+
+type Host = "mac" | "docker" | "vercel";
+
+const HOSTS: Host[] = ["mac", "docker", "vercel"];
+
+const HOST_COMMANDS: Record<Host, string[]> = {
+  mac: ["just build", "just -f mcp/Justfile agent-http 0.0.0.0"],
+  docker: [
+    "just build && just -f mcp/Justfile docker-build",
+    "docker run -d --name agent-wallet-mcp -p 8787:8787 -v agent-wallet-data:/data -e DEMETER_API_KEY=<key> agent-wallet-mcp",
+  ],
+  vercel: ["just build", "just -f mcp/Justfile vercel-deploy"],
+};
 const URL_PLACEHOLDER = "https://TU-SERVIDOR/mcp";
 
 type Client = "claudeCode" | "claudeDesktop" | "codex" | "cursor" | "gemini" | "other";
@@ -79,7 +92,7 @@ function McpHelpModal({ onClose }: { onClose(): void }) {
         <CloseButton onClick={onClose} label={t("tx.close")} />
       </div>
       <p>{t("mcpHelp.intro")}</p>
-      <div className="segmented-row mcp-help-where" role="group" aria-label={t("mcpHelp.where")}>
+      <div className="segmented-row mcp-help-tabs mcp-help-where" role="group" aria-label={t("mcpHelp.where")}>
         {(["local", "remote"] as const).map((w) => (
           <button key={w} type="button" className="seg-btn" aria-pressed={where === w} onClick={() => setWhere(w)}>
             {t(`mcpHelp.where.${w}` as MessageKey)}
@@ -99,7 +112,7 @@ function McpHelpModal({ onClose }: { onClose(): void }) {
 function ClientTabs({ client, setClient }: { client: Client; setClient(c: Client): void }) {
   const { t } = useI18n();
   return (
-    <div className="segmented-row mcp-help-clients" role="group" aria-label={t("mcpHelp.step2")}>
+    <div className="segmented-row mcp-help-tabs" role="group" aria-label={t("mcpHelp.step2")}>
       {CLIENTS.map((c) => (
         <button key={c} type="button" className="seg-btn" aria-pressed={client === c} onClick={() => setClient(c)}>
           {t(`mcpHelp.client.${c}` as MessageKey)}
@@ -116,7 +129,8 @@ function LocalSteps({ client, setClient }: { client: Client; setClient(c: Client
     <ol className="mcp-help-steps">
       <li>
         <strong>{t("mcpHelp.step1")}</strong>
-        <Cli commands={["just build", "just agent"]} title="Terminal" note={t("mcpHelp.step1Note")} />
+        <Cli commands={["just build", "just agent"]} title="Terminal" />
+        <p className="field-hint">{t("mcpHelp.step1Note")}</p>
       </li>
       <li>
         <strong>{t("mcpHelp.step2")}</strong>
@@ -130,8 +144,8 @@ function LocalSteps({ client, setClient }: { client: Client; setClient(c: Client
           commands={snippet.commands}
           title={client === "claudeCode" ? "Terminal" : t("mcpHelp.config")}
           prompt={client === "claudeCode"}
-          note={t(`mcpHelp.note.${client}` as MessageKey)}
         />
+        <p className="field-hint">{t(`mcpHelp.note.${client}` as MessageKey)}</p>
       </li>
       <li>
         <strong>{t("mcpHelp.step3")}</strong>
@@ -163,6 +177,7 @@ function RemoteSteps({ client, setClient }: { client: Client; setClient(c: Clien
   const [input, setInput] = useState(readSaved);
   const [searching, setSearching] = useState(false);
   const [found, setFound] = useState<FindResult | null>(null);
+  const [host, setHost] = useState<Host>("mac");
 
   const search = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -181,20 +196,15 @@ function RemoteSteps({ client, setClient }: { client: Client; setClient(c: Clien
     <ol className="mcp-help-steps">
       <li>
         <strong>{t("mcpHelp.remote.step1")}</strong>
-        <Cli
-          commands={[
-            "# " + t("mcpHelp.remote.onMac"),
-            "just -f mcp/Justfile agent-http 0.0.0.0",
-            "# Docker",
-            "just -f mcp/Justfile docker-build",
-            "# Vercel",
-            "just -f mcp/Justfile vercel-deploy",
-          ]}
-          copyText="just -f mcp/Justfile agent-http 0.0.0.0"
-          title="Terminal"
-          prompt={false}
-          note={t("mcpHelp.remote.step1Note")}
-        />
+        <div className="segmented-row mcp-help-tabs" role="group" aria-label={t("mcpHelp.remote.step1")}>
+          {HOSTS.map((h) => (
+            <button key={h} type="button" className="seg-btn" aria-pressed={host === h} onClick={() => setHost(h)}>
+              {t(`mcpHelp.remote.host.${h}` as MessageKey)}
+            </button>
+          ))}
+        </div>
+        <Cli commands={HOST_COMMANDS[host]} title="Terminal" />
+        <p className="field-hint">{t(`mcpHelp.remote.hostNote.${host}` as MessageKey)}</p>
       </li>
       <li>
         <strong>{t("mcpHelp.remote.step2")}</strong>
@@ -231,8 +241,8 @@ function RemoteSteps({ client, setClient }: { client: Client; setClient(c: Clien
           commands={[snippet.text]}
           title={client === "claudeCode" ? "Terminal" : t("mcpHelp.config")}
           prompt={client === "claudeCode"}
-          note={t("mcpHelp.remote.tokenNote")}
         />
+        <p className="field-hint">{t("mcpHelp.remote.tokenNote")}</p>
       </li>
       <li>
         <strong>{t("mcpHelp.remote.step4")}</strong>

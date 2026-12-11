@@ -4752,8 +4752,30 @@ body.is-disconnected .desktop-nav,
   min-width: 0;
 }
 
-.mcp-help-clients {
+.mcp-help-modal .mcp-help-tabs {
+  display: flex;
   flex-wrap: wrap;
+}
+
+.mcp-help-modal .mcp-help-tabs .seg-btn {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.mcp-help-modal .mcp-help-where .seg-btn {
+  flex: 1 1 0;
+}
+
+.mcp-help-modal .cli-box {
+  min-width: 0;
+}
+
+.mcp-help-modal .cli-cmd {
+  overflow-wrap: anywhere;
+}
+
+.mcp-help-modal .field-hint {
+  margin: -2px 0 0;
 }
 
 .mcp-help-modal .cli-cmd {
@@ -4767,9 +4789,8 @@ body.is-disconnected .desktop-nav,
 }
 
 /* "Connect your AI": where the server runs, and finding a remote one. */
-.mcp-help-where {
-  flex-wrap: wrap;
-  margin-top: 4px;
+.mcp-help-modal .mcp-help-where {
+  margin: 4px 0 0;
 }
 
 .mcp-find-row {
@@ -4784,6 +4805,8 @@ body.is-disconnected .desktop-nav,
 }
 
 .mcp-find-row .btn-primary {
+  min-height: 44px;
+  padding: 0 18px;
   display: inline-flex;
   align-items: center;
   gap: 8px;

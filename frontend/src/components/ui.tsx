@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { useI18n } from "../app/i18n";
 import { useSession } from "../app/session";
@@ -102,7 +103,9 @@ export function Modal({
       previous?.focus?.();
     };
   }, [onClose]);
-  return (
+  // Rendered into <body>: an ancestor with a filter or transform (the sticky,
+  // blurred top bar) would otherwise become the backdrop's containing block.
+  return createPortal(
     <div
       className="modal-backdrop open"
       role="dialog"
@@ -113,7 +116,8 @@ export function Modal({
       <div className={className} ref={ref}>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
