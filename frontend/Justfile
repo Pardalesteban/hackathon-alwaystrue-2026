@@ -29,8 +29,10 @@ test: _install
 
 # Development server on http://localhost:5173 (network from VITE_CARDANO_NETWORK,
 # preprod when unset).
+# --force: re-bundle dependencies on every start, so a rebuilt local SDK
+# (agent-wallet-sdk, linked from ../off-chain) is never served from a stale cache.
 dev: _install
-    npx vite
+    npx vite --force
 
 # Serve the production build from dist/.
 preview: build
