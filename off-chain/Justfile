@@ -81,6 +81,11 @@ protocol-unpause: _install _bundle
 wallet-create policy="policy.example.json" lovelace="50000000": _install _bundle
     npx tsx src/cli.ts wallet-create {{policy}} {{lovelace}}
 
+# Record an Agent Wallet created in the web app (its id: <tx hash>#<index>),
+# so the CLI and the MCP server (mcp-env) can use it.
+wallet-import id: _install _bundle
+    npx tsx src/cli.ts wallet-import '{{id}}'
+
 # Show the Agent Wallet: balance, policy and spending window.
 wallet-state: _install _bundle
     npx tsx src/cli.ts wallet-state

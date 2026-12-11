@@ -9,6 +9,7 @@ import {
   paymentKeyHash,
   type WalletPolicy,
   type WalletState,
+  walletDeployment,
 } from "./agent-wallet.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import {
@@ -302,6 +303,48 @@ async function walletCreate(policyPath: string, lovelace: bigint): Promise<void>
   console.log(`  saved to ${deploymentPath(env.deploymentName)}`);
 }
 
+/**
+ * Record an Agent Wallet created elsewhere (e.g. in the owner's web app) in
+ * deployments/<network>.json, so the CLI and the MCP server can use it. The id
+ * is the wallet's seed UTxO (`<tx hash>#<index>`, as the web app shows it).
+ * The wallet must exist on chain; when its agent is AGENT_MNEMONIC's key, the
+ * agent address is recorded too (its intents are read from there).
+ */
+async function walletImport(id: string): Promise<void> {
+  const m = /^([0-9a-fA-F]{64})[#.:](\d{1,5})$/.exec(id.trim());
+  if (!m) throw new Error("usage: wallet-import <tx hash>#<index> (the Agent Wallet id)");
+  const env = requireEnv();
+  const deployment = loadDeployment(env.deploymentName);
+  if (!deployment.settings) {
+    throw new Error(`No Settings instance in ${deploymentPath(env.deploymentName)}.`);
+  }
+  const seed = { txHash: m[1]!.toLowerCase(), outputIndex: Number(m[2]) };
+  const wallet = walletDeployment(seed, settingsRefFor(deployment.settings, env.networkId), env.networkId);
+  const role = env.agentMnemonic ? "agent" : "owner";
+  const conn = await connect(env, role);
+  const state = await new AgentWallet({ ...conn, deployment: wallet }).fetchState();
+  if (!state) {
+    throw new Error(
+      `No open Agent Wallet with id ${id} on ${env.network} for this Settings instance (address ${wallet.address}).`,
+    );
+  }
+  let agentAddress: string | undefined;
+  if (env.agentMnemonic) {
+    const own = await (await connect(env, "agent")).wallet.getChangeAddress();
+    if (paymentKeyHash(own) === state.agent) agentAddress = own;
+  }
+  if (deployment.wallet && deployment.wallet.address !== wallet.address) {
+    console.log(`Replacing the recorded Agent Wallet ${deployment.wallet.address}.`);
+  }
+  saveDeployment({ ...deployment, wallet: agentAddress ? { ...wallet, agentAddress } : wallet });
+  console.log(`Agent Wallet imported: ${wallet.address}`);
+  console.log(`  policy id: ${wallet.policyId}`);
+  printState(state);
+  if (agentAddress) console.log(`  agent:     ${agentAddress} (AGENT_MNEMONIC)`);
+  else console.log("  AGENT_MNEMONIC is not this wallet's agent: the MCP server could not pay from it.");
+  console.log(`  saved to ${deploymentPath(env.deploymentName)}`);
+}
+
 async function walletState(): Promise<void> {
   const env = requireEnv();
   const { agentWallet } = await openWallet(env, env.ownerMnemonic ? "owner" : "agent");
@@ -502,6 +545,9 @@ async function main(): Promise<void> {
       return walletCreate(args[0], lovelaceArg(args[1], "wallet-create <policy.json> <lovelace>"));
     case "wallet-state":
       return walletState();
+    case "wallet-import":
+      if (!args[0]) throw new Error("usage: wallet-import <tx hash>#<index>");
+      return walletImport(args[0]);
     case "wallet-deposit": {
       const amount = lovelaceArg(args[0], "wallet-deposit <lovelace>");
       return ownerTx((w) => w.deposit(amount), `Deposited ${ada(amount)}.`);
@@ -555,7 +601,7 @@ async function main(): Promise<void> {
     default:
       throw new Error(
         `Unknown command "${command}". Use: status | settings-init | protocol-pause | ` +
-          "protocol-unpause | wallet-create | wallet-state | wallet-deposit | wallet-pay | " +
+          "protocol-unpause | wallet-create | wallet-import | wallet-state | wallet-deposit | wallet-pay | " +
           "wallet-pending | wallet-approve | wallet-reject | wallet-history | wallet-update | " +
           "wallet-pause | wallet-unpause | wallet-withdraw | keys | addresses | mcp-env | " +
           "frontend-env",

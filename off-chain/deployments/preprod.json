@@ -7,5 +7,20 @@
     },
     "authKeyHash": "129e3874fbeb28c691455608f5f5433f217f5e8ed26cb2da20637a06",
     "applyDelay": 0
+  },
+  "wallet": {
+    "seed": {
+      "txHash": "038d639f715f096f0bb07c005bb112097a99ec3d04df6c56b798cbe9ca8e081b",
+      "outputIndex": 0
+    },
+    "settings": {
+      "policyId": "24f8d0a9abdaa3dae3218462859ab58acdad81063b698ea47996796c",
+      "tokenName": "73657474696e6773",
+      "address": "addr_test1wqj0359f40d28khryxzx9pv6kk9vmtvpqcaknr4y0xt8jmq883set"
+    },
+    "policyId": "6185265f5f1b0b0ca2b71ab82ac0bd5171f130d16fdcb59fcea4f414",
+    "nftName": "990f32d8caad48552f9cabdf68ee17b3edfe74277db09b8f05aee0882e32caa2",
+    "address": "addr_test1wpsc2fjltudskr9zkudts2kqh4ghrufs69haedvle6j0g9qdvar2l",
+    "agentAddress": "addr_test1qq8zqjxw54frkhmuu7mqggg7cjhjp7yvjaud7k2s297cxuxh0svqx3a859lz4966e5nwmr3eayngfmd9nmhq5m956azsqkngqv"
   }
 }
