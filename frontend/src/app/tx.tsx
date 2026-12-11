@@ -48,6 +48,22 @@ type TxApi = {
 
 const Ctx = createContext<TxApi | null>(null);
 
+/**
+ * Build, retrying twice when the wallet's state UTxO is not found: right after
+ * a transaction moves it, the provider's index can lag a block behind and
+ * report the wallet as closed for a few seconds.
+ */
+async function buildWithLagRetry(request: TxRequest): Promise<BuiltTx> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request.build();
+    } catch (error) {
+      if (attempt >= 2 || describeError(error).key !== "walletClosed") throw error;
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+}
+
 export function TxProvider({ children }: { children: ReactNode }) {
   const { provider } = useSession();
   const [current, setCurrent] = useState<TxState | null>(null);
@@ -67,7 +83,7 @@ export function TxProvider({ children }: { children: ReactNode }) {
           phase = "building";
           set({ phase, error: null });
           built.current = null;
-          const tx = await request.build();
+          const tx = await buildWithLagRetry(request);
           if (!live()) return;
           phase = "signing";
           set({ phase });
