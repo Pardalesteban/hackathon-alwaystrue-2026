@@ -80,7 +80,23 @@ export function TxProvider({ children }: { children: ReactNode }) {
         const tx = built.current!;
         if (phase === "submitting") {
           set({ phase, error: null, txHash: tx.txHash });
-          await tx.submit();
+          try {
+            await tx.submit();
+          } catch (submitError) {
+            // The submit call can fail after the network took the bytes (an
+            // answer lost on the way back). Before reporting an error, look
+            // for the transaction on chain for a while: if it is there, it was
+            // sent. The hash is the body's, so this is the same transaction.
+            if (!live()) return;
+            // REJECTED: the ledger refused it and it is not on chain (Mesh checks).
+            if ((submitError as { code?: string } | null)?.code === "REJECTED") throw submitError;
+            set({ phase: "confirming", error: null, txHash: tx.txHash });
+            const landed = await waitForTx(provider, tx.txHash, request.waitAddress?.(tx), 90_000).then(
+              () => true,
+              () => false,
+            );
+            if (!landed) throw submitError;
+          }
           phase = "confirming";
         }
         set({ phase: "confirming", error: null, txHash: tx.txHash });
