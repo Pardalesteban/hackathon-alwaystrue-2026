@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { useI18n } from "../app/i18n";
 import type { MessageKey } from "../i18n";
+import { shortAddress } from "../lib/format";
 import { checkAddress, type PolicyErrors, type PolicyForm, WINDOW_PRESETS } from "../lib/policyForm";
 import { Close } from "./Icons";
 
@@ -200,7 +201,7 @@ function AddressList(props: {
           <div className="addr-row" key={`${address}-${i}`}>
             <div className="addr-row-info">
               <div className="addr-row-code" title={address}>
-                {address}
+                {shortAddress(address, 16, 8)}
               </div>
               {props.error && props.error.index === i ? (
                 <span className="field-error visible">{t(`policyError.${props.error.code}` as MessageKey)}</span>

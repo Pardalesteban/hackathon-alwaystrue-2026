@@ -1581,6 +1581,7 @@ button {
 }
 
 .addr-row-info {
+  flex: 1;
   min-width: 0;
 }
 
@@ -1596,9 +1597,19 @@ button {
   color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.policy-lists-grid > .card {
+  min-width: 0;
+}
+
+.add-addr-form > * {
+  min-width: 0;
 }
 
 .btn-remove {
+  flex-shrink: 0;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-muted);
@@ -3832,7 +3843,8 @@ body.is-disconnected .desktop-nav,
 
 .policy-lists-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0, 1fr): a long address must not widen its column. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 22px;
   margin-top: 22px;
   align-items: start;
@@ -4362,7 +4374,7 @@ body.is-disconnected .desktop-nav,
       .wizard-grid-2,
       .policy-lists-grid,
       .summary-sections {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .bitacora-facts {
     grid-template-columns: 1fr;
