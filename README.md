@@ -10,7 +10,7 @@ Give an AI agent a wallet without giving the funds on that wallet. It is an smar
  
 | Name | Role | GitHub |
 |---|---|---|
-| Esteban Nicolás Pardal | fullstack | [Esteban Pardal](https://github.com/estebanpardal) |
+| Esteban Nicolás Pardal | fullstack | [Esteban Pardal](https://github.com/Pardalesteban) |
 
 ---
 
