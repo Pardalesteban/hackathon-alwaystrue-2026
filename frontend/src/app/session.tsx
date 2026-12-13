@@ -1,6 +1,7 @@
 import {
   type Blueprint,
   type ChainProvider,
+  cachedHistory,
   createProvider,
   historyFor,
   NETWORK_IDS,
@@ -17,6 +18,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -30,6 +32,7 @@ import {
 } from "../lib/cip30";
 import type { AppConfig } from "../lib/config";
 import { type DescribedError, describeError } from "../lib/errors";
+import { useLiveRefresh } from "./live";
 
 type NetworkInput = Awaited<ReturnType<typeof resolveNetwork>>;
 
@@ -68,7 +71,8 @@ type Session = {
   connecting: InstalledWallet | null;
   connectError: DescribedError | null;
   networkIssue: NetworkIssue;
-  connect(wallet: InstalledWallet): Promise<void>;
+  /** Whether it connected. */
+  connect(wallet: InstalledWallet): Promise<boolean>;
   disconnect(): void;
   refreshWallet(): Promise<void>;
   rescanWallets(): void;
@@ -77,26 +81,37 @@ type Session = {
 const Ctx = createContext<Session | null>(null);
 const LAST_WALLET_KEY = "agent-wallet:last-wallet";
 
-/** Wallet extensions inject `window.cardano` asynchronously: look a few times. */
+/**
+ * Wallet extensions inject `window.cardano` asynchronously, and a sleeping
+ * extension (Lace's background worker) can take seconds: the list is answered
+ * after ~2 s (empty if none yet) and kept up to date for 15 s, so a wallet that
+ * shows up late is still found (and reconnected).
+ */
+const SCAN_EVERY_MS = 300;
+const SCAN_ANSWER_AFTER = 7; // looks (~2 s)
+const SCAN_FOR_MS = 15_000;
+
 function useInstalledWallets(): [InstalledWallet[] | null, () => void] {
   const [wallets, setWallets] = useState<InstalledWallet[] | null>(null);
   const [scan, setScan] = useState(0);
   useEffect(() => {
-    let tries = 0;
+    let looks = 0;
+    let shown = "";
     setWallets(null);
     const look = () => {
+      looks++;
       const found = installedWallets((globalThis as { cardano?: unknown }).cardano);
-      if (found.length > 0 || tries >= 6) {
+      const keys = found.map((w) => w.key).join(",");
+      if ((found.length > 0 || looks >= SCAN_ANSWER_AFTER) && keys !== shown) {
+        shown = keys;
         setWallets(found);
-        return true;
+      } else if (looks === SCAN_ANSWER_AFTER) {
+        setWallets(found);
       }
-      tries++;
-      return false;
+      if (looks * SCAN_EVERY_MS >= SCAN_FOR_MS) clearInterval(timer);
     };
-    if (look()) return;
-    const timer = setInterval(() => {
-      if (look()) clearInterval(timer);
-    }, 300);
+    const timer = setInterval(look, SCAN_EVERY_MS);
+    look();
     return () => clearInterval(timer);
   }, [scan]);
   return [wallets, () => setScan((s) => s + 1)];
@@ -129,7 +144,8 @@ export function SessionProvider({
   children: ReactNode;
 }) {
   const provider = useMemo(() => createProvider(config.provider), [config.provider]);
-  const history = useMemo(() => historyFor(provider), [provider]);
+  // Transactions in a block never change: each is read once per page load.
+  const history = useMemo(() => cachedHistory(historyFor(provider)), [provider]);
   const networkId = NETWORK_IDS[config.network];
   const settingsRef = useMemo(() => {
     if (!config.settings) return null;
@@ -161,9 +177,9 @@ export function SessionProvider({
   const [networkIssue, setNetworkIssue] = useState<NetworkIssue>(null);
 
   const connect = useCallback(
-    async (wallet: InstalledWallet) => {
+    async (wallet: InstalledWallet): Promise<boolean> => {
       const injected = walletProvider(wallet.key);
-      if (!injected) return;
+      if (!injected) return false;
       setConnecting(wallet);
       setConnectError(null);
       setNetworkIssue(null);
@@ -173,7 +189,7 @@ export function SessionProvider({
         if (walletNetworkId !== networkId) {
           setNetworkIssue(walletNetworkId === 1 ? "mainnet" : "testnet");
           setConnection(await readConnection(wallet, api));
-          return;
+          return true;
         }
         const conn = await readConnection(wallet, api);
         setConnection(conn);
@@ -191,9 +207,11 @@ export function SessionProvider({
             })
             .catch(() => undefined);
         }
+        return true;
       } catch (error) {
         setConnectError(describeError(error));
         setConnection(null);
+        return false;
       } finally {
         setConnecting(null);
       }
@@ -213,16 +231,28 @@ export function SessionProvider({
 
   const refreshWallet = useCallback(async () => {
     if (!connection) return;
-    setConnection(await readConnection(connection.wallet, connection.api));
+    const next = await readConnection(connection.wallet, connection.api);
+    // Same address and balance: keep the object, nothing re-renders.
+    setConnection((current) =>
+      current && current.api === next.api && current.address === next.address && current.lovelace === next.lovelace
+        ? current
+        : next,
+    );
   }, [connection]);
+
+  // The owner's balance follows the chain (payments in, fees out) without a reload.
+  useLiveRefresh(refreshWallet, connection !== null);
 
   // Reconnect the last connected wallet on load. isEnabled() is not relied on
   // (extensions differ in what it reports), so enable() is asked directly: it
   // returns at once while the site's authorization holds and shows the
   // extension's prompt otherwise. The owner
   // stops this with "disconnect", which forgets the wallet.
+  // It is tried once, when that wallet shows up (even late), and once more
+  // after a moment if the extension was not ready to answer.
+  const reconnected = useRef(false);
   useEffect(() => {
-    if (!wallets || connection || connecting) return;
+    if (!wallets || connection || connecting || reconnected.current) return;
     let key: string | null = null;
     try {
       key = localStorage.getItem(LAST_WALLET_KEY);
@@ -231,8 +261,13 @@ export function SessionProvider({
     }
     const wallet = wallets.find((w) => w.key === key);
     if (!wallet || !walletProvider(wallet.key)) return;
-    void connect(wallet);
-    // Only on the first wallet scan.
+    reconnected.current = true;
+    void (async () => {
+      if (await connect(wallet)) return;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await connect(wallet);
+    })();
+    // Only when the list of wallets changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wallets]);
 

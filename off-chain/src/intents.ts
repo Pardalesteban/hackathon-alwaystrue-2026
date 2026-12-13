@@ -212,6 +212,38 @@ export interface TxHistorySource {
   tx(txHash: string): Promise<ChainTx>;
 }
 
+/**
+ * `source` with every transaction it reads kept in memory: a transaction in a
+ * block never changes, so re-reading the history (every refresh of the web
+ * app) only asks the provider for the address's newest transactions and the
+ * new ones. Failed reads are not kept. At most `max` transactions (oldest
+ * forgotten first).
+ */
+export function cachedHistory(source: TxHistorySource, max = 2000): TxHistorySource {
+  const metadata = new Map<string, Promise<Record<string, unknown>>>();
+  const txs = new Map<string, Promise<ChainTx>>();
+  const remember = <T>(map: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
+    const known = map.get(key);
+    if (known) return known;
+    const loading = load().catch((error: unknown) => {
+      map.delete(key);
+      throw error;
+    });
+    map.set(key, loading);
+    if (map.size > max) map.delete(map.keys().next().value as string);
+    return loading;
+  };
+  return {
+    addressTxs: (address, options) => source.addressTxs(address, options),
+    txMetadata: (txHash) => {
+      const tx = txs.get(txHash);
+      if (tx) return tx.then((t) => t.metadata);
+      return remember(metadata, txHash, () => source.txMetadata(txHash));
+    },
+    tx: (txHash) => remember(txs, txHash, () => source.tx(txHash)),
+  };
+}
+
 const isNotFound = (error: unknown) => /"status":\s*404/.test(String(error));
 
 type BfAmount = { unit: string; quantity: string };

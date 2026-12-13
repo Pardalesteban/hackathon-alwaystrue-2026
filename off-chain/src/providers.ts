@@ -3,6 +3,7 @@ import {
   customNetwork,
   KoiosProvider,
   type NetworkInput,
+  type UTxO,
   YaciProvider,
 } from "@meshsdk/core";
 
@@ -65,6 +66,59 @@ export function selectProvider(network: Network, vars: ProviderVars): ProviderCo
   return { kind: "koios", network, apiKey: get("KOIOS_API_KEY") || undefined };
 }
 
+type HttpResponse = { status: number; data: unknown };
+type HttpError = { response?: { status?: number } };
+
+/** Whether a failed request is worth retrying (rate limit, server, network). */
+export function retryableStatus(status: number | undefined): boolean {
+  return status === undefined || status === 429 || status >= 500;
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Mesh's BlockfrostProvider answers an empty list when listing an address's
+ * UTxOs fails for any reason (a rate limit, a 5xx, the network), so a wallet
+ * that exists looks gone. Here only a 404 (an address with no UTxOs) means
+ * empty; a rate limit, server or network error is retried twice, then thrown.
+ */
+export class StrictBlockfrostProvider extends BlockfrostProvider {
+  /** Delays before each retry, in ms (tests shorten them). */
+  retryDelaysMs: number[] = [600, 1500];
+
+  override async fetchAddressUTxOs(address: string, asset?: string): Promise<UTxO[]> {
+    const self = this as unknown as {
+      _axiosInstance: { get(url: string): Promise<HttpResponse> };
+      toUTxO(utxo: unknown, txHash: string): Promise<UTxO>;
+    };
+    const url = `addresses/${address}/utxos${asset ? `/${asset}` : ""}`;
+    const utxos: UTxO[] = [];
+    for (let page = 1; ; page++) {
+      let res: HttpResponse | null = null;
+      for (let attempt = 0; res === null; attempt++) {
+        try {
+          res = await self._axiosInstance.get(`${url}?page=${page}`);
+        } catch (error) {
+          const status = (error as HttpError).response?.status;
+          if (status === 404) return utxos;
+          if (!retryableStatus(status) || attempt >= this.retryDelaysMs.length) {
+            throw new Error(
+              `Could not list the UTxOs of ${address} (${status ? `HTTP ${status}` : (error as Error).message}).`,
+            );
+          }
+          await pause(this.retryDelaysMs[attempt]!);
+        }
+      }
+      if (res.status !== 200 && res.status !== 202) {
+        throw new Error(`Could not list the UTxOs of ${address} (HTTP ${res.status}).`);
+      }
+      const data = res.data as { tx_hash: string }[];
+      if (!Array.isArray(data) || data.length === 0) return utxos;
+      utxos.push(...(await Promise.all(data.map((u) => self.toUTxO(u, u.tx_hash)))));
+    }
+  }
+}
+
 /** Construct the chain provider described by the configuration. */
 export function createProvider(config: ProviderConfig): ChainProvider {
   switch (config.kind) {
@@ -74,10 +128,10 @@ export function createProvider(config: ProviderConfig): ChainProvider {
         : new YaciProvider(config.url);
     case "blockfrost":
       // The project id's prefix (preprod..., preview..., mainnet...) selects the network.
-      return new BlockfrostProvider(config.projectId);
+      return new StrictBlockfrostProvider(config.projectId);
     case "demeter":
       // A URL (not a project id) selects Mesh's custom-endpoint mode.
-      return new BlockfrostProvider(config.url);
+      return new StrictBlockfrostProvider(config.url);
     case "koios": {
       const name = config.network === "mainnet" ? "api" : config.network;
       // Without a key, pass none: the URL form would send an empty bearer token.

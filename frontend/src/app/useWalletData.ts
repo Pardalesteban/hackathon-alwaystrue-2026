@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { discoverAgentAddress } from "../lib/discovery";
 import { type DescribedError, describeError } from "../lib/errors";
 import { parseOutRef } from "../lib/walletId";
+import { useLiveRefresh } from "./live";
 import { useRemembered } from "./remembered";
 import { useSession } from "./session";
 
@@ -45,8 +46,8 @@ export function useWalletData(id: string) {
   const api = connection?.api;
   const wallet = useMemo(() => {
     if (!deployment || !network || !api || !blueprint) return null;
-    return new AgentWallet({ provider, network, wallet: api, deployment, blueprint });
-  }, [deployment, network, api, provider, blueprint]);
+    return new AgentWallet({ provider, network, wallet: api, deployment, blueprint, history });
+  }, [deployment, network, api, provider, blueprint, history]);
 
   const [state, setState] = useState<WalletLoad>({ status: "loading" });
   const [protocolPaused, setProtocolPaused] = useState<boolean | null | undefined>(undefined);
@@ -54,11 +55,16 @@ export function useWalletData(id: string) {
   const [entries, setEntries] = useState<Load<HistoryEntry[]>>({ status: "idle" });
   const generation = useRef(0);
 
-  const load = useCallback(async () => {
+  /**
+   * Read everything again. In the background (the live refresh) nothing turns
+   * into a spinner and a failed read keeps what is shown.
+   */
+  const load = useCallback(async (options: { background?: boolean } = {}) => {
     if (!wallet || !deployment) return;
+    const background = options.background === true;
     const gen = ++generation.current;
     const alive = () => gen === generation.current;
-    setState((s) => (s.status === "ready" ? s : { status: "loading" }));
+    if (!background) setState((s) => (s.status === "ready" ? s : { status: "loading" }));
     let current: WalletState | null;
     try {
       [current] = await Promise.all([
@@ -66,16 +72,29 @@ export function useWalletData(id: string) {
         wallet
           .protocolPaused()
           .then((p) => alive() && setProtocolPaused(p))
-          .catch(() => alive() && setProtocolPaused(null)),
+          .catch(() => alive() && !background && setProtocolPaused(null)),
       ]);
+      if (current === null && !background) {
+        // Not there: read once more before saying so (a provider that has
+        // not caught up with a new block answers the same as a missing one).
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (!alive()) return;
+        current = await wallet.fetchState();
+      }
     } catch (error) {
-      if (alive()) setState({ status: "error", error: describeError(error) });
+      if (alive() && !background) setState({ status: "error", error: describeError(error) });
       return;
     }
     if (!alive()) return;
     if (current === null) {
       // A closed wallet still has a history at its address; an unknown id has none.
-      const refs = await history.addressTxs(deployment.address, { pages: 1, pageSize: 1 }).catch(() => []);
+      let refs: unknown[];
+      try {
+        refs = await history.addressTxs(deployment.address, { pages: 1, pageSize: 1 });
+      } catch (error) {
+        if (alive() && !background) setState({ status: "error", error: describeError(error) });
+        return;
+      }
       if (alive()) setState({ status: refs.length > 0 ? "closed" : "notFound" });
       return;
     }
@@ -92,27 +111,34 @@ export function useWalletData(id: string) {
       }
     }
 
-    setEntries((s) => ({ status: "loading", data: "data" in s ? s.data : undefined }));
-    setIntents((s) =>
-      agent === undefined ? { status: "idle" } : { status: "loading", data: "data" in s ? s.data : undefined },
-    );
+    if (!background) {
+      setEntries((s) => ({ status: "loading", data: "data" in s ? s.data : undefined }));
+      setIntents((s) =>
+        agent === undefined ? { status: "idle" } : { status: "loading", data: "data" in s ? s.data : undefined },
+      );
+    }
     await Promise.all([
       agent === undefined
         ? Promise.resolve()
         : wallet
             .listIntents()
             .then((data) => alive() && setIntents({ status: "ready", data }))
-            .catch((error) => alive() && setIntents({ status: "error", error: describeError(error) })),
+            .catch((error) => alive() && !background && setIntents({ status: "error", error: describeError(error) })),
       wallet
         .history()
         .then((data) => alive() && setEntries({ status: "ready", data }))
-        .catch((error) => alive() && setEntries({ status: "error", error: describeError(error) })),
+        .catch((error) => alive() && !background && setEntries({ status: "error", error: describeError(error) })),
     ]);
   }, [wallet, deployment, history, add, id]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Balance, policy, requests and history follow the chain without a reload
+  // (a payment or a request of the agent shows up within the interval).
+  const refreshInBackground = useCallback(() => load({ background: true }), [load]);
+  useLiveRefresh(refreshInBackground, state.status === "ready");
 
   /** Record the agent's address (checked against the datum's agent key). */
   const setAgentAddress = useCallback(

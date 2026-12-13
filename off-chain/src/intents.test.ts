@@ -416,3 +416,45 @@ describe("history sources", () => {
     ]);
   });
 });
+
+describe("cachedHistory", () => {
+  it("reads each transaction once, always asks for the address's newest, and forgets failures", async () => {
+    const { cachedHistory } = await import("./intents.js");
+    const calls = { refs: 0, meta: 0, tx: 0 };
+    let failNext = true;
+    const source = {
+      async addressTxs() {
+        calls.refs++;
+        return [{ txHash: "aa", blockTime: 1 }];
+      },
+      async txMetadata() {
+        calls.meta++;
+        return { "16727": { x: 1 } };
+      },
+      async tx(h: string) {
+        calls.tx++;
+        if (failNext) {
+          failNext = false;
+          throw new Error("429");
+        }
+        return { txHash: h, blockTime: 1, validContract: true, inputs: [], outputs: [], metadata: { "1": "m" } } as never;
+      },
+    };
+    const h = cachedHistory(source);
+    await h.addressTxs("addr", { pages: 1, pageSize: 1 });
+    await h.addressTxs("addr", { pages: 1, pageSize: 1 });
+    expect(calls.refs).toBe(2);
+    await h.txMetadata("aa");
+    await h.txMetadata("aa");
+    expect(calls.meta).toBe(1);
+    await expect(h.tx("aa")).rejects.toThrow("429");
+    await h.tx("aa");
+    await h.tx("aa");
+    expect(calls.tx).toBe(2);
+    expect(await h.txMetadata("bb")).toEqual({ "16727": { x: 1 } });
+    // Once the tx is known, its metadata comes from it.
+    const metaCalls = calls.meta;
+    expect(await h.txMetadata("aa")).toEqual({ "1": "m" });
+    expect(calls.meta).toBe(metaCalls);
+  });
+});
