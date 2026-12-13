@@ -32,6 +32,9 @@ export type WalletLoad =
   | { status: "notFound" }
   | { status: "error"; error: DescribedError };
 
+/** How often the newest transaction of the wallet and its agent is checked. */
+export const WATCH_INTERVAL_MS = 4_000;
+
 export function useWalletData(id: string) {
   const { provider, network, networkId, settingsRef, blueprint, connection, history } = useSession();
   const { find, add } = useRemembered();
@@ -139,6 +142,28 @@ export function useWalletData(id: string) {
   // (a payment or a request of the agent shows up within the interval).
   const refreshInBackground = useCallback(() => load({ background: true }), [load]);
   useLiveRefresh(refreshInBackground, state.status === "ready");
+
+  // A new request (or payment, approval…) is noticed within seconds of its
+  // block: every few seconds only the newest transaction of the agent's and
+  // the wallet's addresses is asked for (two small requests); when one is new,
+  // everything is read again.
+  const newest = useRef<string | null>(null);
+  const watchedAddress = deployment?.address;
+  const watchedAgent = deployment?.agentAddress;
+  useEffect(() => {
+    newest.current = null;
+  }, [watchedAddress, watchedAgent]);
+  const watchNewest = useCallback(async () => {
+    if (!watchedAddress) return;
+    const addresses = watchedAgent ? [watchedAddress, watchedAgent] : [watchedAddress];
+    const latest = await Promise.all(
+      addresses.map((a) => history.addressTxs(a, { pages: 1, pageSize: 1 }).then((refs) => refs[0]?.txHash ?? "")),
+    );
+    const key = latest.join(",");
+    if (newest.current !== null && newest.current !== key) await load({ background: true });
+    newest.current = key;
+  }, [watchedAddress, watchedAgent, history, load]);
+  useLiveRefresh(watchNewest, state.status === "ready", WATCH_INTERVAL_MS);
 
   /** Record the agent's address (checked against the datum's agent key). */
   const setAgentAddress = useCallback(
