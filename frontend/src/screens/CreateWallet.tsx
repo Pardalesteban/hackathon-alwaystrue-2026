@@ -69,6 +69,11 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
 
   const prefix = networkId === 1 ? "addr1" : "addr_test1";
   const agent = useMemo(() => (agentInput.trim() ? parseAgentAddress(agentInput, networkId) : null), [agentInput, networkId]);
+  // Same for the agent's address (missing or invalid).
+  const [agentNudge, setAgentNudge] = useState(0);
+  const agentRef = useRef<HTMLInputElement>(null);
+  const missingAgent = !(agent && agent.ok);
+  const showAgentMissing = agentNudge > 0 && missingAgent;
   const deposit = parseAda(depositInput);
   const balance = connection?.lovelace ?? null;
 
@@ -190,7 +195,9 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
             <label htmlFor="agent-address">{t("create.agentLabel")}</label>
             <input
               id="agent-address"
-              className="input mono"
+              ref={agentRef}
+              key={`agent-${agentNudge}`}
+              className={`input mono${showAgentMissing ? " is-invalid needs-attention-input" : ""}`}
               value={agentInput}
               onChange={(e) => {
                 setAgentInput(e.target.value);
@@ -202,7 +209,13 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
               autoComplete="off"
               spellCheck={false}
             />
-            <span className="field-hint">{t("create.agentHint")}</span>
+            {showAgentMissing && agent === null ? (
+              <span className="field-error visible" role="alert">
+                {t("create.agentMissing")}
+              </span>
+            ) : (
+              <span className="field-hint">{t("create.agentHint")}</span>
+            )}
           </div>
           {generated ? (
             <div style={{ display: "grid", gap: 12, marginBottom: 16 }}>
@@ -483,9 +496,17 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
               {step < 4 ? (
                 <button
                   type="button"
-                  className={`btn btn-primary${step === 1 && missingAck ? " is-blocked" : ""}`}
+                  className={`btn btn-primary${step === 1 && (missingAgent || missingAck) ? " is-blocked" : ""}`}
                   onClick={() => {
-                    if (step === 1 && missingAck && agent?.ok) {
+                    if (step === 1 && missingAgent) {
+                      setAgentNudge((n) => n + 1);
+                      setTimeout(() => {
+                        agentRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                        agentRef.current?.focus({ preventScroll: true });
+                      }, 0);
+                      return;
+                    }
+                    if (step === 1 && missingAck) {
                       setAckNudge((n) => n + 1);
                       // After it re-renders (the nudge re-mounts it to replay the shake).
                       setTimeout(() => {
@@ -496,8 +517,7 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
                     }
                     go((step + 1) as Step);
                   }}
-                  aria-disabled={step === 1 && missingAck ? true : undefined}
-                  disabled={step === 1 && !(agent && agent.ok) }
+                  aria-disabled={step === 1 && (missingAgent || missingAck) ? true : undefined}
                 >
                   {t("create.next")}
                   <ArrowRight />

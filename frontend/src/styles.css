@@ -4906,13 +4906,16 @@ body.is-disconnected .desktop-nav,
 
 /* "Next" while the agent's command is not confirmed as copied: greyed out,
    and pressing it points at the confirmation in red. */
-.btn.btn-primary.is-blocked,
-.btn.btn-primary.is-blocked:hover {
-  background: var(--border-strong);
-  color: var(--ink-muted);
+/* Any button that cannot be used looks it: faded, flat, no hover lift. */
+.btn:disabled,
+.btn:disabled:hover,
+.btn.is-blocked,
+.btn.is-blocked:hover {
+  opacity: 0.42;
   box-shadow: none;
   transform: none;
   cursor: not-allowed;
+  filter: saturate(0.4);
 }
 
 .confirm-check.needs-attention {
@@ -4938,6 +4941,17 @@ body.is-disconnected .desktop-nav,
 
 @media (prefers-reduced-motion: reduce) {
   .confirm-check.needs-attention {
+    animation: none;
+  }
+}
+
+.input.needs-attention-input {
+  background: var(--reject-bg);
+  animation: ack-shake 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .input.needs-attention-input {
     animation: none;
   }
 }
