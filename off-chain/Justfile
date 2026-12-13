@@ -64,7 +64,7 @@ frontend-env: _install _bundle
 
 # Check that the chain provider configured in the project's ../.env answers
 # (reads the latest block). Needs no key of yours; never prints the provider key.
-provider-check: _install
+provider-check: _install _bundle
     @npx tsx src/cli.ts provider-check ../.env
 
 # Launch the Settings instance (pause_protocol = false), owned by the owner's
