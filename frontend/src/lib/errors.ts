@@ -12,6 +12,8 @@ export type ErrorKey =
   | "scriptFailed"
   | "stale"
   | "submitRejected"
+  | "inputsSpent"
+  | "txExpired"
   | "submitUnknown"
   | "notConfirmed"
   | "provider"
@@ -86,8 +88,27 @@ function chain(error: unknown): unknown[] {
   return out;
 }
 
+/**
+ * Why the ledger refused a submitted transaction, from its error text (the
+ * node's reason travels in the cause): the cases a person can act on.
+ */
+const LEDGER_REASONS: [RegExp, ErrorKey][] = [
+  [/BadInputsUTxO|BadInputs|UTxO.{0,20}(already )?spent|ValueNotConservedUTxO/i, "inputsSpent"],
+  [/OutsideValidityInterval|OutsideValidityIntervalUTxO|validity interval/i, "txExpired"],
+];
+
 export function describeError(error: unknown): DescribedError {
-  const detail = message(error);
+  // Every message of the chain (the ledger's reason is usually in a cause).
+  const messages = [...new Set(chain(error).map(message).filter((m) => m.trim() !== ""))];
+  const detail = messages.join("\n← ");
+  for (const [re, key] of LEDGER_REASONS) {
+    if (re.test(detail)) {
+      const code = chain(error)
+        .map((e) => (e as { code?: unknown } | null)?.code)
+        .find((c): c is string => typeof c === "string");
+      return { key, code, detail };
+    }
+  }
   for (const e of chain(error)) {
     if (!e || typeof e !== "object") continue;
     const code = (e as { code?: unknown }).code;

@@ -91,7 +91,9 @@ export function TxModal() {
               <span className="step-node tabular">{i < active ? "✓" : i + 1}</span>
               <div className="step-content">
                 <div className="step-row-head">
-                  <span className="step-name">{t(`tx.step.${step}` as MessageKey)}</span>
+                  <span className="step-name">
+                    {t((step === "submitted" && error && i === active ? "tx.step.notSubmitted" : `tx.step.${step}`) as MessageKey)}
+                  </span>
                   <span className="step-tag">
                     {i === active && !error && !done ? <DotSpinner /> : null}
                     {t(tag(i))}

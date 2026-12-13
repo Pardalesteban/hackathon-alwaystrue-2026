@@ -27,7 +27,9 @@ describe("i18n", () => {
     const errorKeys: Record<ErrorKey, true> = {
       declined: true, walletFailed: true, wrongNetwork: true, insufficientFunds: true,
       insufficientCollateral: true, belowMinimum: true, scriptFailed: true, stale: true,
-      submitRejected: true, submitUnknown: true, notConfirmed: true, provider: true,
+      submitRejected: true,
+    inputsSpent: true,
+    txExpired: true, submitUnknown: true, notConfirmed: true, provider: true,
       blacklisted: true, notEnoughInWallet: true, notPending: true, intentNotFound: true,
       walletClosed: true, agentAddressMismatch: true, agentAddressUnknown: true, noUtxos: true,
       deploymentMismatch: true, unknown: true,
