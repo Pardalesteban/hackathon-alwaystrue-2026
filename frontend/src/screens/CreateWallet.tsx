@@ -62,6 +62,10 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
       .finally(() => setGenerating(false));
   };
   const keyReady = generated === null || copiedAck;
+  // "Next" pressed before confirming the command was copied: point at it.
+  const [ackNudge, setAckNudge] = useState(0);
+  const ackRef = useRef<HTMLLabelElement>(null);
+  const missingAck = generated !== null && !copiedAck;
 
   const prefix = networkId === 1 ? "addr1" : "addr_test1";
   const agent = useMemo(() => (agentInput.trim() ? parseAgentAddress(agentInput, networkId) : null), [agentInput, networkId]);
@@ -222,7 +226,11 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
                 copyText={registerCommand(generated.words).copy}
                 note={t("create.registerWarning")}
               />
-              <label className="confirm-check">
+              <label
+                ref={ackRef}
+                key={ackNudge}
+                className={`confirm-check${missingAck && ackNudge > 0 ? " needs-attention" : ""}`}
+              >
                 <input type="checkbox" checked={copiedAck} onChange={(e) => setCopiedAck(e.target.checked)} />
                 <span>{t("create.copiedConfirm")}</span>
               </label>
@@ -475,9 +483,21 @@ export function CreateWallet({ onDone, onCancel }: { onDone(id: string): void; o
               {step < 4 ? (
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  onClick={() => go((step + 1) as Step)}
-                  disabled={step === 1 && !(agent && agent.ok && keyReady)}
+                  className={`btn btn-primary${step === 1 && missingAck ? " is-blocked" : ""}`}
+                  onClick={() => {
+                    if (step === 1 && missingAck && agent?.ok) {
+                      setAckNudge((n) => n + 1);
+                      // After it re-renders (the nudge re-mounts it to replay the shake).
+                      setTimeout(() => {
+                        ackRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                        ackRef.current?.querySelector("input")?.focus({ preventScroll: true });
+                      }, 0);
+                      return;
+                    }
+                    go((step + 1) as Step);
+                  }}
+                  aria-disabled={step === 1 && missingAck ? true : undefined}
+                  disabled={step === 1 && !(agent && agent.ok) }
                 >
                   {t("create.next")}
                   <ArrowRight />

@@ -4903,3 +4903,41 @@ body.is-disconnected .desktop-nav,
 .tx-wallet-hint .btn {
   margin-top: 8px;
 }
+
+/* "Next" while the agent's command is not confirmed as copied: greyed out,
+   and pressing it points at the confirmation in red. */
+.btn.btn-primary.is-blocked,
+.btn.btn-primary.is-blocked:hover {
+  background: var(--border-strong);
+  color: var(--ink-muted);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+
+.confirm-check.needs-attention {
+  background: var(--reject-bg);
+  border-color: var(--reject-ink);
+  color: var(--reject-ink);
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.15);
+  animation: ack-shake 0.4s ease;
+}
+
+.confirm-check.needs-attention + .field-hint {
+  color: var(--reject-ink);
+  font-weight: 600;
+}
+
+@keyframes ack-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm-check.needs-attention {
+    animation: none;
+  }
+}
