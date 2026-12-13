@@ -32,6 +32,7 @@ import {
 } from "../lib/cip30";
 import type { AppConfig } from "../lib/config";
 import { type DescribedError, describeError } from "../lib/errors";
+import { hideSpent } from "../lib/spent";
 import { useLiveRefresh } from "./live";
 
 type NetworkInput = Awaited<ReturnType<typeof resolveNetwork>>;
@@ -184,7 +185,8 @@ export function SessionProvider({
       setConnectError(null);
       setNetworkIssue(null);
       try {
-        const api = await injected.enable();
+        // Inputs of the transactions this page sent stay hidden until the wallet syncs.
+        const api = hideSpent(await injected.enable());
         const walletNetworkId = await api.getNetworkId();
         if (walletNetworkId !== networkId) {
           setNetworkIssue(walletNetworkId === 1 ? "mainnet" : "testnet");

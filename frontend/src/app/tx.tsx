@@ -2,6 +2,7 @@ import { type createWallet, waitForTx } from "agent-wallet-sdk";
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 
 import { type DescribedError, describeError } from "../lib/errors";
+import { markSpent } from "../lib/spent";
 import { useSession } from "./session";
 
 // Every transaction goes through here: building → signing in the owner's
@@ -124,6 +125,8 @@ export function TxProvider({ children }: { children: ReactNode }) {
             );
             if (!landed) throw submitError;
           }
+          // Taken by the network: its inputs are gone, whatever the wallet still lists.
+          markSpent(tx.inputs);
           phase = "confirming";
         }
         set({ phase: "confirming", error: null, txHash: tx.txHash });
