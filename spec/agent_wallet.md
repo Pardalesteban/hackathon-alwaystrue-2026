@@ -198,6 +198,14 @@ settings-init`, changed with `protocol-pause` / `protocol-unpause`), with `curre
 | Mint    | Total withdraw only: `-1` NFT, redeemer `BurnWallet`. |
 | Outputs | Partial: continuation with `input - amount`. Total: no continuation. |
 
+The withdrawn `amount` goes wherever the owner's transaction sends it: by
+default to the owner's change, or to an address the owner chooses. The web app
+uses this to fund the agent's own address ("Load agent fees"): the agent pays
+the fee and the collateral of its transactions from that address, since a
+script transaction's collateral must come from a key-locked UTxO, never from
+the script. The validator does not restrict where it goes (the owner signs);
+the blacklist check applies as for every redeemer.
+
 ### Deposit
 
 | | |

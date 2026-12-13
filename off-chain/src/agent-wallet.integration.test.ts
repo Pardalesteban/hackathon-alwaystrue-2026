@@ -409,8 +409,11 @@ async function payee(provider: YaciProvider): Promise<string> {
       reason: expect.stringMatching(/protocol-wide/),
     });
     await expectRefused(asAgent.buildAgentSpend(shop, 1n * ADA));
-    // The owner is never blocked by it.
-    await sign(await asOwner.withdraw(5n * ADA), walletAddress);
+    // The owner is never blocked by it. Here the 5 ADA go to the agent's own
+    // address (its fees), not to the owner.
+    const feesTx = await asOwner.withdraw(5n * ADA, { to: agentAddress });
+    expect(feesTx.outputs.find((o) => o.label === "withdrawal")).toMatchObject({ address: agentAddress });
+    await sign(feesTx, walletAddress);
     expect((await asOwner.getState()).lovelace).toBe(44n * ADA);
     await setProtocolPaused(false);
     const after = await asAgent.agentPay(shop, 2n * ADA, "after the kill switch");

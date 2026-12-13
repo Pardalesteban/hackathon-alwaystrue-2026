@@ -1,7 +1,8 @@
 import type { IntentRecord, WalletPolicy, WalletState } from "agent-wallet-sdk";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useI18n } from "../app/i18n";
+import { useLiveRefresh } from "../app/live";
 import { useRemembered } from "../app/remembered";
 import { useSession } from "../app/session";
 import { type BuiltTx, useTx } from "../app/tx";
@@ -243,6 +244,88 @@ function useWalletTx(data: WalletData) {
 }
 
 // ---------------------------------------------------------------------------
+// Agent fees: the agent pays the fee and collateral of its transactions from
+// its own address (a script transaction's collateral cannot come from the
+// script), so the owner can move some ADA there from the Agent Wallet.
+
+/** What the agent should keep for fees and collateral. */
+const AGENT_FEES_LOW = 2_000_000n;
+/** What one "load fees" moves from the Agent Wallet to the agent. */
+const AGENT_FEES_TOPUP = 5_000_000n;
+/** Minimum ADA the state UTxO keeps after a top-up (min-UTxO margin). */
+const STATE_MIN_AFTER = 2_000_000n;
+
+function useAgentFeeBalance(agentAddress: string | undefined): { lovelace: bigint | null; reload(): Promise<void> } {
+  const { provider } = useSession();
+  const [lovelace, setLovelace] = useState<bigint | null>(null);
+  const reload = useCallback(async () => {
+    if (!agentAddress) return;
+    try {
+      const utxos = await provider.fetchAddressUTxOs(agentAddress);
+      setLovelace(
+        utxos.reduce((sum, u) => sum + BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0"), 0n),
+      );
+    } catch {
+      // kept as shown; the next refresh tries again
+    }
+  }, [agentAddress, provider]);
+  useEffect(() => {
+    setLovelace(null);
+    void reload();
+  }, [reload]);
+  useLiveRefresh(reload, agentAddress !== undefined);
+  return { lovelace, reload };
+}
+
+function AgentFeesCard({
+  data,
+  ws,
+  send,
+  busy,
+}: {
+  data: WalletData;
+  ws: WalletState;
+  send: ReturnType<typeof useWalletTx>["send"];
+  busy: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const agentAddress = data.agentAddress;
+  const fees = useAgentFeeBalance(agentAddress);
+  if (!agentAddress) return null;
+  const low = fees.lovelace !== null && fees.lovelace < AGENT_FEES_LOW;
+  const canTopUp = data.isOwner && ws.lovelace >= AGENT_FEES_TOPUP + STATE_MIN_AFTER;
+  const topUp = () =>
+    send(
+      t("fees.tx"),
+      t("fees.txSub", { amount: formatAda(AGENT_FEES_TOPUP, locale) }),
+      () => data.wallet!.withdraw(AGENT_FEES_TOPUP, { to: agentAddress }),
+      () => void fees.reload(),
+    );
+  return (
+    <article className={`card agent-fees-card${low ? " is-low" : ""}`} aria-label={t("fees.title")}>
+      <h2 className="card-label">
+        <span>{t("fees.title")}</span>
+      </h2>
+      <div className="agent-fees-addr">
+        <span className="mono" title={agentAddress}>
+          {shortAddress(agentAddress, 12, 6)}
+        </span>
+        <CopyButton text={agentAddress} />
+      </div>
+      <div className="agent-fees-amount tabular">
+        {fees.lovelace === null ? "—" : formatAda(fees.lovelace, locale)} <span>{t("common.ada")}</span>
+      </div>
+      <p className="agent-fees-text">{low ? t("fees.low") : t("fees.text")}</p>
+      {data.isOwner ? (
+        <button type="button" className={`btn btn-sm ${low ? "btn-primary" : "btn-secondary"}`} onClick={topUp} disabled={busy || !canTopUp}>
+          {t("fees.load", { amount: formatAda(AGENT_FEES_TOPUP, locale) })}
+        </button>
+      ) : null}
+    </article>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Overview
 
 function PanelTab({
@@ -427,6 +510,8 @@ function PanelTab({
               </div>
             </article>
           </div>
+
+          <AgentFeesCard data={data} ws={ws} send={send} busy={busy} />
 
           <article className={`agent-control-card ${ws.paused ? "is-paused" : ""}`} aria-label={t("panel.agentStatus")}>
             <div className="agent-status-row">

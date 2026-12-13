@@ -4955,3 +4955,49 @@ body.is-disconnected .desktop-nav,
     animation: none;
   }
 }
+
+/* Agent fees: what the agent has at its own address. */
+.agent-fees-card .card-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-fees-amount {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--ink);
+  margin: 4px 0 6px;
+}
+
+.agent-fees-amount span {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.agent-fees-text {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.agent-fees-card.is-low {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.agent-fees-card.is-low .agent-fees-text {
+  color: var(--warn-ink);
+  font-weight: 600;
+}
+
+.agent-fees-addr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}

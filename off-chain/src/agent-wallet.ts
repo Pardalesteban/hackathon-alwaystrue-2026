@@ -1136,10 +1136,13 @@ export class AgentWallet {
   }
 
   /**
-   * The owner takes lovelace out to their own wallet (the change). "all" (or
-   * the whole balance) closes the wallet and burns its NFT. UNSIGNED.
+   * The owner takes lovelace out to their own wallet (the change), or with
+   * `to` to that address (e.g. the agent's own address, to pay its fees:
+   * the collateral and fee of a script transaction cannot come from the
+   * script). "all" (or the whole balance) closes the wallet and burns its NFT.
+   * UNSIGNED.
    */
-  async withdraw(amount: bigint | "all"): Promise<BuiltTx> {
+  async withdraw(amount: bigint | "all", options: { to?: string } = {}): Promise<BuiltTx> {
     const state = await this.getState();
     const total = amount === "all" || amount === state.lovelace;
     const value = amount === "all" ? state.lovelace : amount;
@@ -1160,6 +1163,9 @@ export class AgentWallet {
       );
     } else {
       parts.push(this.continuation(state.lovelace - value, state.utxo.output.plutusData!));
+    }
+    if (options.to !== undefined) {
+      parts.push(output({ address: options.to, value: { lovelace: value }, label: "withdrawal" }));
     }
     return this.build(parts);
   }
