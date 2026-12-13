@@ -33,7 +33,7 @@ export type WalletLoad =
   | { status: "error"; error: DescribedError };
 
 /** How often the newest transaction of the wallet and its agent is checked. */
-export const WATCH_INTERVAL_MS = 4_000;
+export const WATCH_INTERVAL_MS = 10_000;
 
 export function useWalletData(id: string) {
   const { provider, network, networkId, settingsRef, blueprint, connection, history } = useSession();
