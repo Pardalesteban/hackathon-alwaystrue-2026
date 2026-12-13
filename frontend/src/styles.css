@@ -4899,3 +4899,7 @@ body.is-disconnected .desktop-nav,
 .tx-wallet-hint p {
   margin: 4px 0 0;
 }
+
+.tx-wallet-hint .btn {
+  margin-top: 8px;
+}

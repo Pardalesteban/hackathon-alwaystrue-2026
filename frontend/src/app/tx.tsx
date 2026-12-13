@@ -28,6 +28,8 @@ export type TxState = {
   phase: TxPhase;
   error: DescribedError | null;
   txHash: string | null;
+  /** 0, then +1 on every restart. */
+  attempt: number;
 };
 
 type TxApi = {
@@ -41,6 +43,13 @@ type TxApi = {
    * cannot be undone, and this only stops following it.
    */
   cancel(): void;
+  /**
+   * Start the transaction in progress over (build and ask for the signature
+   * again), for a wallet that lost the request: its window shows nothing and
+   * the old request never answers. Only before it is submitted; a signature
+   * that still arrives for the old one is discarded, never submitted.
+   */
+  restart(): void;
   busy: boolean;
   /** True while cancelling still prevents the tx from reaching the chain. */
   cancellable: boolean;
@@ -68,14 +77,16 @@ export function TxProvider({ children }: { children: ReactNode }) {
   const { provider } = useSession();
   const [current, setCurrent] = useState<TxState | null>(null);
   const built = useRef<BuiltTx | null>(null);
-  // The request being executed; a cancelled one is no longer here.
-  const active = useRef<TxRequest | null>(null);
+  // The run being executed (one per start or restart); a cancelled or
+  // replaced one is no longer here, and whatever it was waiting for is ignored.
+  const active = useRef<object | null>(null);
 
   const execute = useCallback(
     async (request: TxRequest, from: TxPhase) => {
       let phase: TxPhase = from;
-      active.current = request;
-      const live = () => active.current === request;
+      const runToken = {};
+      active.current = runToken;
+      const live = () => active.current === runToken;
       const set = (patch: Partial<TxState>) =>
         setCurrent((s) => (s && s.request === request ? { ...s, ...patch } : s));
       try {
@@ -130,7 +141,7 @@ export function TxProvider({ children }: { children: ReactNode }) {
 
   const run = useCallback(
     (request: TxRequest) => {
-      setCurrent({ request, phase: "building", error: null, txHash: null });
+      setCurrent({ request, phase: "building", error: null, txHash: null, attempt: 0 });
       void execute(request, "building");
     },
     [execute],
@@ -152,10 +163,17 @@ export function TxProvider({ children }: { children: ReactNode }) {
     built.current = null;
   }, []);
 
+  const restart = useCallback(() => {
+    if (!current || (current.phase !== "building" && current.phase !== "signing")) return;
+    built.current = null;
+    setCurrent({ request: current.request, phase: "building", error: null, txHash: null, attempt: current.attempt + 1 });
+    void execute(current.request, "building");
+  }, [current, execute]);
+
   const busy = current !== null && current.error === null && current.phase !== "confirmed";
   const cancellable = busy && (current.phase === "building" || current.phase === "signing");
   return (
-    <Ctx.Provider value={{ current, run, retry, close, cancel, busy, cancellable }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ current, run, retry, close, cancel, restart, busy, cancellable }}>{children}</Ctx.Provider>
   );
 }
 

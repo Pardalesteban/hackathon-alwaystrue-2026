@@ -31,7 +31,7 @@ function stepIndex(phase: TxPhase): number {
 const SLOW_MS: Partial<Record<TxPhase, number>> = { building: 10_000, signing: 6_000 };
 
 /** Whether the current phase has lasted longer than it usually does. */
-function useSlowPhase(phase: TxPhase | undefined, request: unknown, error: unknown): boolean {
+function useSlowPhase(phase: TxPhase | undefined, attempt: unknown, error: unknown): boolean {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     setSlow(false);
@@ -39,19 +39,19 @@ function useSlowPhase(phase: TxPhase | undefined, request: unknown, error: unkno
     if (after === undefined) return;
     const timer = setTimeout(() => setSlow(true), after);
     return () => clearTimeout(timer);
-  }, [phase, request, error]);
+  }, [phase, attempt, error]);
   return slow;
 }
 
 export function TxModal() {
   const { t } = useI18n();
   const { config, connection } = useSession();
-  const { current, close, retry, busy, cancel, cancellable } = useTx();
+  const { current, close, retry, busy, cancel, restart, cancellable } = useTx();
   const [confirmCancel, setConfirmCancel] = useState(false);
   // A new transaction (or none) never starts with the confirmation open.
   const currentRequest = current?.request;
   useEffect(() => setConfirmCancel(false), [currentRequest]);
-  const slow = useSlowPhase(current?.phase, currentRequest, current?.error);
+  const slow = useSlowPhase(current?.phase, `${String(currentRequest?.title)}:${current?.attempt ?? 0}`, current?.error);
   if (!current) return null;
   const { request, phase, error, txHash } = current;
   const active = stepIndex(phase);
@@ -112,6 +112,9 @@ export function TxModal() {
                   <div className="tx-wallet-hint" role="status">
                     <strong>{t(`tx.slow.${step}.title` as MessageKey, { wallet: connection?.wallet.name ?? "" })}</strong>
                     <p>{t(`tx.slow.${step}.text` as MessageKey, { wallet: connection?.wallet.name ?? "" })}</p>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={restart}>
+                      {t(`tx.slow.${step}.again` as MessageKey)}
+                    </button>
                   </div>
                 ) : null}
                 {step === "confirmed" && phase === "confirming" && !error ? (
