@@ -27,6 +27,22 @@ function stepIndex(phase: TxPhase): number {
   }
 }
 
+/** After how long in a step the wallet may need a hand (ms). */
+const SLOW_MS: Partial<Record<TxPhase, number>> = { building: 10_000, signing: 6_000 };
+
+/** Whether the current phase has lasted longer than it usually does. */
+function useSlowPhase(phase: TxPhase | undefined, request: unknown, error: unknown): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    const after = phase && !error ? SLOW_MS[phase] : undefined;
+    if (after === undefined) return;
+    const timer = setTimeout(() => setSlow(true), after);
+    return () => clearTimeout(timer);
+  }, [phase, request, error]);
+  return slow;
+}
+
 export function TxModal() {
   const { t } = useI18n();
   const { config, connection } = useSession();
@@ -35,6 +51,7 @@ export function TxModal() {
   // A new transaction (or none) never starts with the confirmation open.
   const currentRequest = current?.request;
   useEffect(() => setConfirmCancel(false), [currentRequest]);
+  const slow = useSlowPhase(current?.phase, currentRequest, current?.error);
   if (!current) return null;
   const { request, phase, error, txHash } = current;
   const active = stepIndex(phase);
@@ -89,6 +106,12 @@ export function TxModal() {
                   <div className="step-hash-box">
                     <TxLink hash={txHash} />
                     <CopyButton text={txHash} label={t("tx.copyHash")} />
+                  </div>
+                ) : null}
+                {slow && i === active && (step === "building" || step === "signing") ? (
+                  <div className="tx-wallet-hint" role="status">
+                    <strong>{t(`tx.slow.${step}.title` as MessageKey, { wallet: connection?.wallet.name ?? "" })}</strong>
+                    <p>{t(`tx.slow.${step}.text` as MessageKey, { wallet: connection?.wallet.name ?? "" })}</p>
                   </div>
                 ) : null}
                 {step === "confirmed" && phase === "confirming" && !error ? (
